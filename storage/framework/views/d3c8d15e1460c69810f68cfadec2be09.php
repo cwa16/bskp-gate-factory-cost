@@ -4,9 +4,8 @@
 <?php $__env->startSection('page-title', 'Sub Job'); ?>
 
 <style>
-    /* Efek Berhasil Disimpan */
     .save-success {
-        animation: flashGreen 1s;
+        animation: flashGreen 1.5s;
     }
 
     @keyframes flashGreen {
@@ -21,7 +20,6 @@
         }
     }
 
-    /* --- STRUKTUR & CONTAINER --- */
     .filter-box {
         background: #fff;
         padding: 12px 15px;
@@ -40,7 +38,6 @@
         border-radius: 6px;
     }
 
-    /* --- DESAIN TABEL TIMESHEET --- */
     .ts-table {
         font-size: 10px;
         text-align: center;
@@ -70,7 +67,6 @@
         border-top: none;
     }
 
-    /* Header Styling */
     .bg-header {
         background-color: #f8fafc !important;
         color: #0f172a;
@@ -80,7 +76,6 @@
         font-size: 9px;
     }
 
-    /* Sortable Header Hover */
     .sortable {
         cursor: pointer;
         transition: 0.2s;
@@ -91,7 +86,6 @@
         color: #0284c7 !important;
     }
 
-    /* Warna Libur */
     .bg-libur {
         background-color: #fff2f2 !important;
         color: #dc2626 !important;
@@ -103,7 +97,6 @@
         font-weight: bold;
     }
 
-    /* Input Revisi Modern */
     .rev-input {
         width: 100%;
         border: none;
@@ -116,6 +109,7 @@
         margin: 0;
         -moz-appearance: textfield;
         cursor: pointer;
+        transition: opacity 0.2s;
     }
 
     .rev-input::-webkit-outer-spin-button,
@@ -134,7 +128,6 @@
         font-weight: normal;
     }
 
-    /* Wages Styling */
     .bg-wages-brutto {
         background-color: #c55a5a !important;
         color: #ffffff !important;
@@ -149,7 +142,6 @@
         font-size: 11px;
     }
 
-    /* --- ENGINE FREEZE PANE --- */
     .sticky-left {
         position: sticky;
         z-index: 10;
@@ -168,7 +160,6 @@
         background-color: #f8fafc !important;
     }
 
-    /* Bayangan Pembatas Kiri & Bawah */
     .col-type {
         box-shadow: 2px 0 5px -2px rgba(0, 0, 0, 0.15);
         border-right: 2px solid #cbd5e1 !important;
@@ -183,7 +174,6 @@
         box-shadow: 2px 2px 5px -2px rgba(0, 0, 0, 0.15) !important;
     }
 
-    /* STICKY FOOTER (GRAND TOTAL) */
     .sticky-bottom-tf td {
         position: sticky;
         bottom: 0;
@@ -194,7 +184,6 @@
         color: #0f172a;
     }
 
-    /* Koordinat X Axis */
     .col-chk {
         left: 0px;
         width: 30px;
@@ -220,7 +209,6 @@
         min-width: 45px;
     }
 
-    /* Y Axis Header */
     .h-row-1 {
         height: 26px;
     }
@@ -237,7 +225,6 @@
         top: 26px;
     }
 
-    /* Fix borders for merged rows (3 Baris) */
     .row-hk td {
         border-bottom: 1px dashed #e2e8f0;
     }
@@ -252,27 +239,43 @@
         background-color: #f8fafc;
     }
 
+    .row-ot-calc td {
+        border-top: none;
+        background-color: #f0fdfa;
+    }
+
+    .row-premi td {
+        border-top: none;
+        background-color: #fffbeb;
+    }
+
     .custom-check {
         transform: scale(1.2);
         cursor: pointer;
     }
 
-    .row-ot-calc td {
+    .row-tmk td {
         border-top: none;
-        background-color: #f0fdfa;
-        /* Warna hijau tosca tipis untuk pembeda */
+        background-color: #f5f3ff;
     }
 </style>
 
 <?php $__env->startSection('content'); ?>
 
     <div class="container-fluid py-3">
-        <div class="filter-box d-flex justify-content-between align-items-center">
+        <?php if(session('success')): ?>
+            <div class="alert alert-success alert-dismissible fade show py-2 small" role="alert">
+                <?php echo e(session('success')); ?>
+
+                <button type="button" class="btn-close py-2" data-bs-dismiss="alert"></button>
+            </div>
+        <?php endif; ?>
+
+        <div class="filter-box d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h5 class="m-0 fw-bold text-secondary">
-                <i class="bi bi-table me-1"></i> Rekap Absensi: <span
-                    class="text-primary"><?php echo e(\Carbon\Carbon::create($year, $month)->translatedFormat('F Y')); ?></span>
+                <i class="bi bi-table me-1"></i> Rekap Absensi: <span class="text-primary"><?php echo e($periodLabel); ?></span>
             </h5>
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 align-items-center flex-wrap">
                 <input type="text" id="searchInput" class="form-control form-control-sm border-secondary shadow-sm"
                     placeholder="🔍 Cari Nama..." style="width: 130px; font-size: 11px;">
 
@@ -288,9 +291,10 @@
 
                 <select id="filterStatus" class="form-select form-select-sm border-secondary shadow-sm"
                     style="width: 110px; font-size: 11px;">
-                    <option value="">Semua Status</option>
+                    <option value="">Pilih Status...</option>
                     <option value="regular">Regular</option>
                     <option value="contract fl">Contract FL</option>
+                    <option value="contract bskp">Contract BSKP</option>
                 </select>
 
                 <button type="button" class="btn btn-sm btn-success px-3 fw-bold shadow-sm" onclick="printSelectedSlips()">
@@ -299,22 +303,13 @@
 
                 <div class="vr mx-1"></div>
 
-                <form action="<?php echo e(route('subjob.index')); ?>" method="GET" class="d-flex gap-2 mb-0">
-                    <select name="month" class="form-select form-select-sm w-auto border-light" style="font-size: 11px;">
-                        <?php for($m = 1; $m <= 12; $m++): ?>
-                            <option value="<?php echo e($m); ?>" <?php echo e($month == $m ? 'selected' : ''); ?>>
-                                <?php echo e(\Carbon\Carbon::create(null, $m)->translatedFormat('F')); ?></option>
-                        <?php endfor; ?>
-                    </select>
-                    <select name="year" class="form-select form-select-sm w-auto border-light" style="font-size: 11px;">
-                        <?php $currentYear = date('Y'); ?>
-                        <?php for($y = $currentYear - 1; $y <= $currentYear + 1; $y++): ?>
-                            <option value="<?php echo e($y); ?>" <?php echo e($year == $y ? 'selected' : ''); ?>><?php echo e($y); ?>
-
-                            </option>
-                        <?php endfor; ?>
-                    </select>
-                    <button type="submit" name="btn_filters" value="1" class="btn btn-sm btn-primary px-3"
+                <form action="<?php echo e(route('subjob.index')); ?>" method="GET" class="d-flex gap-2 align-items-center mb-0">
+                    <input type="date" name="start_date" value="<?php echo e($startDate); ?>"
+                        class="form-control form-control-sm border-secondary" style="font-size: 11px; width: 125px;">
+                    <span class="text-muted fw-bold" style="font-size: 11px;">s/d</span>
+                    <input type="date" name="end_date" value="<?php echo e($endDate); ?>"
+                        class="form-control form-control-sm border-secondary" style="font-size: 11px; width: 125px;">
+                    <button type="submit" name="btn_filter" value="1" class="btn btn-sm btn-primary px-3"
                         style="font-size: 11px;">Filter</button>
                     <button type="submit" name="btn_filter" value="2" class="btn btn-sm btn-outline-secondary px-3"
                         style="font-size: 11px;">Tarik Data</button>
@@ -336,26 +331,20 @@
                         <th rowspan="2" class="super-sticky col-name bg-header sortable" data-sort="name"
                             style="top: 0;">Name <i class="bi bi-arrow-down-up ms-1 text-muted"></i></th>
                         <th rowspan="2" class="super-sticky col-type bg-header" style="top: 0;">DATA</th>
-                        <th colspan="<?php echo e($daysInMonth); ?>" class="sticky-top-th top-1 bg-header">DATE</th>
+                        <th colspan="<?php echo e(count($dateList)); ?>" class="sticky-top-th top-1 bg-header">DATE</th>
                         <th colspan="4" class="sticky-top-th top-1 bg-header">TOTAL</th>
                         <th rowspan="2" class="sticky-top-th top-1 bg-header" style="min-width: 110px;">WAGES BRUTTO</th>
                         <th rowspan="2" class="sticky-top-th top-1 bg-header" style="min-width: 110px;">WAGES NETTO</th>
                     </tr>
                     <tr class="h-row-2">
-                        <?php for($d = 1; $d <= $daysInMonth; $d++): ?>
-                            <?php
-                                $dateStr = \Carbon\Carbon::create($year, $month, $d)->format('Y-m-d');
-                                $isHoliday =
-                                    \Carbon\Carbon::create($year, $month, $d)->isSunday() ||
-                                    isset($holidayMap[$dateStr]);
-                                $title = $holidayMap[$dateStr] ?? 'Minggu';
-                            ?>
-                            <th class="sticky-top-th top-2 <?php echo e($isHoliday ? 'bg-libur' : 'bg-header'); ?>"
-                                title="<?php echo e($title); ?>" style="width: 25px;">
-                                <?php echo e($d); ?>
+                        <?php $__currentLoopData = $dateList; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $dt): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                            <th class="sticky-top-th top-2 <?php echo e($dt['is_holiday'] ? 'bg-libur' : 'bg-header'); ?>"
+                                title="<?php echo e($dt['date']); ?><?php echo e($dt['holiday_nm'] ? ' - ' . $dt['holiday_nm'] : ''); ?>"
+                                style="width: 28px;">
+                                <?php echo e($dt['label']); ?>
 
                             </th>
-                        <?php endfor; ?>
+                        <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
                         <th class="sticky-top-th top-2 bg-header" style="width: 30px;">HK</th>
                         <th class="sticky-top-th top-2 bg-header" style="width: 30px;">HLY</th>
                         <th class="sticky-top-th top-2 bg-header" style="width: 30px;">OT</th>
@@ -364,36 +353,58 @@
                 </thead>
 
                 <?php
-                    $monthStr = \Carbon\Carbon::create($year, $month)->translatedFormat('F');
                     $printDate = \Carbon\Carbon::now()->translatedFormat('d F Y');
                 ?>
 
                 <tbody>
                     <?php $__currentLoopData = $employees; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $index => $emp): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
-                        <?php $totals = $employeeTotals[$emp->nik]; ?>
+                        <?php
+                            $totals = $employeeTotals[$emp->nik];
 
-                <tbody class="emp-block" data-no="<?php echo e($index + 1); ?>" data-name="<?php echo e(strtolower($emp->name)); ?>"
+                            $cuti = 0;
+                            $sakit = 0;
+                            $izin = 0;
+                            foreach ($dateList as $dt) {
+                                $descRaw = strtoupper(trim((string) $matrix[$emp->nik][$dt['date']]['desc']));
+                                if (in_array($descRaw, ['CT', 'CB', 'CH', 'CLL', 'CL'])) {
+                                    $cuti++;
+                                } elseif ($descRaw === 'S') {
+                                    $sakit++;
+                                } elseif ($descRaw === 'I' || $descRaw === 'IZIN') {
+                                    $izin++;
+                                }
+                            }
+                        ?>
+
+                <tbody class="emp-block" id="tbody-<?php echo e($emp->nik); ?>" data-nik="<?php echo e($emp->nik); ?>"
+                    data-no="<?php echo e($index + 1); ?>" data-name="<?php echo e(strtolower($emp->name)); ?>"
                     data-jabatan="<?php echo e(strtolower($emp->jabatan)); ?>" data-status="<?php echo e(strtolower($emp->status)); ?>"
                     data-ot="<?php echo e($totals['total_ot']); ?>" data-rp="<?php echo e($totals['total_rp']); ?>"
                     data-brutto="<?php echo e($totals['total_rp']); ?>"
                     data-netto="<?php echo e($totals['wages_netto'] ?? $totals['total_rp']); ?>">
 
                     <tr class="row-hk">
-                        <td rowspan="4" class="sticky-left col-chk" style="background-color: #f8fafc;">
+                        <td rowspan="5" class="sticky-left col-chk" style="background-color: #f8fafc;">
                             <input type="checkbox" class="form-check-input custom-check slip-check border-secondary"
+                                data-nik="<?php echo e($emp->nik); ?>" data-hk="<?php echo e($totals['total_hk']); ?>"
+                                data-ot="<?php echo e($totals['total_ot_final']); ?>" data-cuti="<?php echo e($cuti); ?>"
+                                data-sakit="<?php echo e($sakit); ?>" data-izin="<?php echo e($izin); ?>"
                                 data-name="<?php echo e(addslashes($emp->name)); ?>" data-job="<?php echo e($emp->jabatan); ?>"
                                 data-hkrp="<?php echo e($totals['total_hk_rp']); ?>" data-otrp="<?php echo e($totals['total_ot_rp']); ?>"
-                                data-brutto="<?php echo e($totals['total_rp']); ?>" data-spsi="<?php echo e($totals['spsi'] ?? 0); ?>"
-                                data-astek="<?php echo e($totals['astek'] ?? 0); ?>" data-listrik="<?php echo e($totals['listrik'] ?? 0); ?>"
-                                data-kantin="<?php echo e($totals['kantin'] ?? 0); ?>"
+                                data-premi="<?php echo e($totals['total_premi'] ?? 0); ?>"
+                                data-tmk="<?php echo e($totals['total_tmk'] ?? 0); ?>" data-brutto="<?php echo e($totals['total_rp']); ?>"
+                                data-spsi="<?php echo e($totals['spsi'] ?? 0); ?>" data-astek="<?php echo e($totals['astek'] ?? 0); ?>"
+                                data-listrik="<?php echo e($totals['listrik'] ?? 0); ?>" data-kantin="<?php echo e($totals['kantin'] ?? 0); ?>"
                                 data-spdmotor="<?php echo e($totals['spd_motor'] ?? 0); ?>" data-bank="<?php echo e($totals['bank'] ?? 0); ?>"
                                 data-other="<?php echo e($totals['other'] ?? 0); ?>"
                                 data-totalpotongan="<?php echo e($totals['total_potongan'] ?? 0); ?>"
                                 data-netto="<?php echo e($totals['wages_netto'] ?? $totals['total_rp']); ?>">
                         </td>
-                        <td rowspan="4" class="sticky-left col-no row-number"><?php echo e($index + 1); ?></td>
-                        <td rowspan="4" class="sticky-left col-name">
-                            <div class="fw-bold text-dark" style="font-size: 11px;"><?php echo e($emp->name); ?></div>
+                        <td rowspan="5" class="sticky-left col-no row-number"><?php echo e($index + 1); ?></td>
+                        <td rowspan="5" class="sticky-left col-name">
+                            <div class="fw-bold text-dark" style="font-size: 11px;">
+                                <a href="http://192.168.99.202/bskp-gate-kehadiran/public/testing/<?php echo e($emp->nik); ?>" target="_blank"><?php echo e($emp->name); ?></a>
+                            </div>
                             <div class="text-muted" style="margin-top: 1px;"><?php echo e($emp->nik); ?> - <?php echo e($emp->status); ?>
 
                             </div>
@@ -403,8 +414,8 @@
                         </td>
                         <td class="sticky-left col-type fw-bold text-secondary">HK</td>
 
-                        <?php for($d = 1; $d <= $daysInMonth; $d++): ?>
-                            <?php $cell = $matrix[$emp->nik][$d]; ?>
+                        <?php $__currentLoopData = $dateList; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $dt): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                            <?php $cell = $matrix[$emp->nik][$dt['date']]; ?>
                             <td class="<?php echo e($cell['is_holiday'] ? 'bg-libur' : ''); ?>" title="<?php echo e($cell['holiday_nm']); ?>">
                                 <?php if(in_array($cell['desc'], ['H', 'TA', 'L']) || empty($cell['desc'])): ?>
                                     <?php echo e($cell['hk_raw']); ?>
@@ -413,78 +424,98 @@
                                     <span class="text-danger fw-bold"><?php echo e($cell['desc']); ?></span>
                                 <?php endif; ?>
                             </td>
-                        <?php endfor; ?>
+                        <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
 
                         <td class="fw-bold"><?php echo e($totals['total_hk'] > 0 ? $totals['total_hk'] : ''); ?></td>
                         <td></td>
                         <td></td>
                         <td class="text-end pe-2 text-secondary" title="Total Rp Hari Kerja">Rp
                             <?php echo e(number_format($totals['total_hk_rp'], 0, ',', '.')); ?></td>
-                        <td rowspan="4" class="bg-wages-brutto text-end pe-2">Rp
+                        <td rowspan="5" class="bg-wages-brutto text-end pe-2">Rp
                             <?php echo e(number_format($totals['total_rp'], 0, ',', '.')); ?></td>
-                        <td rowspan="4" class="bg-wages-netto text-end pe-2">
+                        <td rowspan="5" class="bg-wages-netto text-end pe-2">
                             <?php echo e(number_format($totals['wages_netto'] ?? $totals['total_rp'], 0, ',', '.')); ?></td>
                     </tr>
 
                     <tr class="row-ot">
                         <td class="sticky-left col-type fw-bold text-secondary">OT</td>
-                        <?php for($d = 1; $d <= $daysInMonth; $d++): ?>
-                            <?php $cell = $matrix[$emp->nik][$d]; ?>
+                        <?php $sumOriOt = 0; ?>
+                        <?php $__currentLoopData = $dateList; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $dt): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                            <?php
+                                $cell = $matrix[$emp->nik][$dt['date']];
+                                $sumOriOt += (float) $cell['ot'];
+                            ?>
                             <td class="<?php echo e($cell['is_holiday'] ? 'bg-libur' : ''); ?> text-secondary">
                                 <?php echo e((float) $cell['ot'] > 0 ? $cell['ot'] : '-'); ?>
 
                             </td>
-                        <?php endfor; ?>
+                        <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
                         <td></td>
                         <td></td>
-                        <td></td>
+                        <td class="fw-bold text-secondary">
+                            <?php echo e($sumOriOt > 0 ? number_format($sumOriOt, 2, '.', '') : ''); ?>
+
+                        </td>
                         <td></td>
                     </tr>
 
                     <tr class="row-ot-rev">
                         <td class="sticky-left col-type fw-bold text-primary">OT Rev</td>
-                        <?php for($d = 1; $d <= $daysInMonth; $d++): ?>
-                            <?php $cell = $matrix[$emp->nik][$d]; ?>
+                        <?php $__currentLoopData = $dateList; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $dt): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                            <?php $cell = $matrix[$emp->nik][$dt['date']]; ?>
                             <td class="<?php echo e($cell['is_holiday'] ? 'bg-libur' : ''); ?> p-0" style="vertical-align: middle;">
                                 <input type="number" step="0.5"
                                     class="rev-input <?php echo e($cell['is_holiday'] && $cell['ot_rev'] !== '' ? 'text-red' : ''); ?>"
-                                    value="<?php echo e($cell['ot_rev']); ?>" placeholder="-"
+                                    value="<?php echo e($cell['ot_rev']); ?>" placeholder="-" data-date="<?php echo e($cell['date']); ?>"
                                     onchange="saveRev(this, '<?php echo e($emp->nik); ?>', '<?php echo e($cell['date']); ?>', this.value)">
                             </td>
-                        <?php endfor; ?>
+                        <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
                         <td></td>
                         <td></td>
                         <td class="fw-bold text-primary">
-                            <?php echo e($totals['total_ot'] > 0 ? number_format($totals['total_ot'], 2, '.', '') : ''); ?></td>
-                        <td class="text-end pe-2 fw-bold text-primary" title="Total Rp Lembur">
-                            <?php echo e($totals['total_ot_rp'] > 0 ? 'Rp ' . number_format($totals['total_ot_rp'], 0, ',', '.') : ''); ?>
+                            <?php echo e($totals['total_ot'] > 0 ? number_format($totals['total_ot'], 2, '.', '') : ''); ?>
 
                         </td>
+                        <td></td>
                     </tr>
 
-                    <!-- BARIS BARU: OT CALC -->
                     <tr class="row-ot-calc">
                         <td class="sticky-left col-type fw-bold text-success">OT Calc</td>
-                        <?php for($d = 1; $d <= $daysInMonth; $d++): ?>
-                            <?php $cell = $matrix[$emp->nik][$d]; ?>
+                        <?php $__currentLoopData = $dateList; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $dt): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                            <?php $cell = $matrix[$emp->nik][$dt['date']]; ?>
                             <td class="<?php echo e($cell['is_holiday'] ? 'bg-libur' : ''); ?> text-success fw-bold">
                                 <?php echo e((float) $cell['ot_calc'] > 0 ? $cell['ot_calc'] : '-'); ?>
 
                             </td>
-                        <?php endfor; ?>
+                        <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
                         <td></td>
                         <td></td>
-                        <!-- Total Jam OT Setelah Dikali -->
                         <td class="fw-bold text-success">
                             <?php echo e($totals['total_ot_final'] > 0 ? number_format($totals['total_ot_final'], 2, '.', '') : ''); ?>
 
                         </td>
-                        <!-- Total Rupiah Lembur ditaruh sejajar dengan OT Calc -->
                         <td class="text-end pe-2 fw-bold text-success" title="Total Rp Lembur">
                             <?php echo e($totals['total_ot_rp'] > 0 ? 'Rp ' . number_format($totals['total_ot_rp'], 0, ',', '.') : ''); ?>
 
                         </td>
                     </tr>
+
+                    
+
+                    <tr class="row-tmk">
+                        <td class="sticky-left col-type fw-bold" style="color: #7c3aed !important;">TMK</td>
+                        <?php $__currentLoopData = $dateList; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $dt): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                            <td class="p-0"></td>
+                        <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td class="text-end pe-2 fw-bold" style="color: #7c3aed;" title="Tunjangan Masa Kerja">
+                            <?php echo e(($totals['total_tmk'] ?? 0) > 0 ? 'Rp ' . number_format($totals['total_tmk'], 0, ',', '.') : ''); ?>
+
+                        </td>
+                    </tr>
+
                 </tbody>
                 <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
                 </tbody>
@@ -493,7 +524,7 @@
                     <tr class="sticky-bottom-tf">
                         <td colspan="4" class="text-start fw-bold text-uppercase px-3"
                             style="font-size: 11px; letter-spacing: 0.5px;">Grand Total</td>
-                        <td colspan="<?php echo e($daysInMonth); ?>"></td>
+                        <td colspan="<?php echo e(count($dateList)); ?>"></td>
                         <td></td>
                         <td></td>
                         <td id="footerTotalOt" class="text-primary text-center fw-bold">0.00</td>
@@ -509,63 +540,62 @@
     </div>
 
     <script>
-        document.addEventListener("DOMContentLoaded", function() {
+        let tbodies = [];
+
+        function filterTable() {
             const searchInput = document.getElementById('searchInput');
             const filterStatus = document.getElementById('filterStatus');
             const filterJabatan = document.getElementById('filterJabatan');
-            const tbodies = Array.from(document.querySelectorAll('.emp-block'));
 
-            // === FUNGSI FILTER & HITUNG TOTAL LIVE ===
-            function filterTable() {
-                const searchTerm = searchInput.value.toLowerCase();
-                const statusTerm = filterStatus.value.toLowerCase();
-                const jabatanTerm = filterJabatan.value.toLowerCase();
+            const searchTerm = searchInput ? searchInput.value.toLowerCase() : '';
+            const statusTerm = filterStatus ? filterStatus.value.toLowerCase() : '';
+            const jabatanTerm = filterJabatan ? filterJabatan.value.toLowerCase() : '';
 
-                let visibleCount = 1;
+            let visibleCount = 1;
+            let grandTotalOt = 0;
+            let grandTotalRp = 0;
+            let grandTotalBrutto = 0;
+            let grandTotalNetto = 0;
 
-                // Variabel akumulasi Grand Total harian
-                let grandTotalOt = 0;
-                let grandTotalRp = 0;
-                let grandTotalBrutto = 0;
-                let grandTotalNetto = 0;
+            tbodies.forEach(tbody => {
+                const name = tbody.dataset.name;
+                const jabatan = tbody.dataset.jabatan;
+                const status = tbody.dataset.status;
 
-                tbodies.forEach(tbody => {
-                    const name = tbody.dataset.name;
-                    const jabatan = tbody.dataset.jabatan;
-                    const status = tbody.dataset.status;
+                const matchSearch = name.includes(searchTerm) || jabatan.includes(searchTerm);
+                const matchStatus = statusTerm === "" || status.includes(statusTerm);
+                const matchJabatan = jabatanTerm === "" || jabatan.includes(jabatanTerm);
 
-                    const matchSearch = name.includes(searchTerm) || jabatan.includes(searchTerm);
-                    const matchStatus = statusTerm === "" || status.includes(statusTerm);
-                    const matchJabatan = jabatanTerm === "" || jabatan.includes(jabatanTerm);
+                if (matchSearch && matchStatus && matchJabatan) {
+                    tbody.style.display = "";
+                    const rowNumberEl = tbody.querySelector('.row-number');
+                    if (rowNumberEl) rowNumberEl.innerText = visibleCount++;
 
-                    if (matchSearch && matchStatus && matchJabatan) {
-                        tbody.style.display = "";
-                        tbody.querySelector('.row-number').innerText = visibleCount++;
+                    grandTotalOt += parseFloat(tbody.dataset.ot || 0);
+                    grandTotalRp += parseFloat(tbody.dataset.rp || 0);
+                    grandTotalBrutto += parseFloat(tbody.dataset.brutto || 0);
+                    grandTotalNetto += parseFloat(tbody.dataset.netto || 0);
+                } else {
+                    tbody.style.display = "none";
+                }
+            });
 
-                        // Tambahkan nilai jika karyawan lolos filter
-                        grandTotalOt += parseFloat(tbody.dataset.ot || 0);
-                        grandTotalRp += parseFloat(tbody.dataset.rp || 0);
-                        grandTotalBrutto += parseFloat(tbody.dataset.brutto || 0);
-                        grandTotalNetto += parseFloat(tbody.dataset.netto || 0);
-                    } else {
-                        tbody.style.display = "none";
-                    }
-                });
+            const formatCurrency = (num) => 'Rp ' + new Intl.NumberFormat('id-ID').format(num);
 
-                // Update tampilan angka di TFOOT secara Realtime
-                const formatCurrency = (num) => 'Rp ' + new Intl.NumberFormat('id-ID').format(num);
+            document.getElementById('footerTotalOt').innerText = grandTotalOt > 0 ? grandTotalOt.toFixed(2) : '0.00';
+            document.getElementById('footerTotalRp').innerText = grandTotalRp > 0 ? formatCurrency(grandTotalRp) : 'Rp 0';
+            document.getElementById('footerTotalBrutto').innerText = grandTotalBrutto > 0 ? formatCurrency(
+                grandTotalBrutto) : 'Rp 0';
+            document.getElementById('footerTotalNetto').innerText = grandTotalNetto > 0 ? formatCurrency(grandTotalNetto) :
+                'Rp 0';
+        }
 
-                document.getElementById('footerTotalOt').innerText = grandTotalOt > 0 ? grandTotalOt.toFixed(2) :
-                    '0.00';
-                document.getElementById('footerTotalRp').innerText = grandTotalRp > 0 ? formatCurrency(
-                    grandTotalRp) : 'Rp 0';
-                document.getElementById('footerTotalBrutto').innerText = grandTotalBrutto > 0 ? formatCurrency(
-                    grandTotalBrutto) : 'Rp 0';
-                document.getElementById('footerTotalNetto').innerText = grandTotalNetto > 0 ? formatCurrency(
-                    grandTotalNetto) : 'Rp 0';
+        document.addEventListener("DOMContentLoaded", function() {
+            tbodies = Array.from(document.querySelectorAll('.emp-block'));
 
-                document.getElementById('checkAll').checked = false;
-            }
+            const searchInput = document.getElementById('searchInput');
+            const filterStatus = document.getElementById('filterStatus');
+            const filterJabatan = document.getElementById('filterJabatan');
 
             if (searchInput && filterStatus && filterJabatan) {
                 searchInput.addEventListener('input', filterTable);
@@ -573,10 +603,8 @@
                 filterJabatan.addEventListener('change', filterTable);
             }
 
-            // Jalankan filter pertama kali saat halaman dibuka untuk menghitung total awal
             filterTable();
 
-            // === FUNGSI SORTING ===
             const sortableHeaders = document.querySelectorAll('.sortable');
             const table = document.getElementById('mainTable');
             let currentSort = {
@@ -614,14 +642,12 @@
                         return 0;
                     });
 
-                    // Susun ulang baris, pastikan TBODY ditaruh sebelum TFOOT
                     const tfoot = table.querySelector('tfoot');
                     tbodies.forEach(tbody => table.insertBefore(tbody, tfoot));
                     filterTable();
                 });
             });
 
-            // === CHECKALL SMART ===
             document.getElementById('checkAll').addEventListener('change', function() {
                 let visibleCheckboxes = document.querySelectorAll(
                     '.emp-block:not([style*="display: none"]) .slip-check');
@@ -631,8 +657,9 @@
             });
         });
 
-        // === SIMPAN REVISI OT (TANPA RELOAD) ===
         function saveRev(inputElement, nik, date, val) {
+            inputElement.style.opacity = '0.5';
+
             fetch("<?php echo e(route('subjob.revise')); ?>", {
                     method: "POST",
                     headers: {
@@ -648,32 +675,70 @@
                 .then(res => res.json())
                 .then(data => {
                     if (data.success) {
-                        // Beri efek kedip hijau tanpa me-reload halaman
-                        inputElement.classList.remove('save-success');
-                        void inputElement.offsetWidth; // Trigger reflow
-                        inputElement.classList.add('save-success');
-                        window.location.reload();
+                        fetch(window.location.href)
+                            .then(response => response.text())
+                            .then(html => {
+                                const parser = new DOMParser();
+                                const doc = parser.parseFromString(html, 'text/html');
+
+                                const newTbody = doc.getElementById('tbody-' + nik);
+                                const oldTbody = document.getElementById('tbody-' + nik);
+
+                                if (newTbody && oldTbody) {
+                                    const oldCheckbox = oldTbody.querySelector('.slip-check');
+                                    const isChecked = oldCheckbox ? oldCheckbox.checked : false;
+
+                                    oldTbody.innerHTML = newTbody.innerHTML;
+
+                                    if (isChecked) {
+                                        const newCheckbox = oldTbody.querySelector('.slip-check');
+                                        if (newCheckbox) newCheckbox.checked = true;
+                                    }
+
+                                    oldTbody.dataset.ot = newTbody.dataset.ot;
+                                    oldTbody.dataset.rp = newTbody.dataset.rp;
+                                    oldTbody.dataset.brutto = newTbody.dataset.brutto;
+                                    oldTbody.dataset.netto = newTbody.dataset.netto;
+
+                                    const newInput = oldTbody.querySelector(`input[data-date="${date}"]`);
+                                    if (newInput) {
+                                        newInput.classList.remove('save-success');
+                                        void newInput.offsetWidth;
+                                        newInput.classList.add('save-success');
+                                        newInput.style.opacity = '1';
+                                    }
+
+                                    filterTable();
+                                }
+                            });
                     } else {
                         alert('Gagal menyimpan data!');
+                        inputElement.style.opacity = '1';
                     }
-                })
-                .catch(err => {
+                }).catch(err => {
                     console.error(err);
                     alert('Terjadi kesalahan koneksi jaringan!');
+                    inputElement.style.opacity = '1';
                 });
         }
 
         // === CETAK MASSAL SLIP GAJI ===
         function printSelectedSlips() {
+            const statusFilter = document.getElementById('filterStatus').value.toLowerCase();
+            if (statusFilter !== 'regular' && statusFilter !== 'contract fl') {
+                alert('Silakan filter "Status" ke Regular atau Contract FL terlebih dahulu sebelum mencetak slip gaji.');
+                return;
+            }
+
             const checkboxes = document.querySelectorAll('.slip-check:checked');
             if (checkboxes.length === 0) {
                 alert('Pilih minimal satu karyawan (centang kotak paling kiri) untuk dicetak.');
                 return;
             }
 
-            const monthStr = '<?php echo e($monthStr); ?>';
+            const fullMonthYear = '<?php echo e($periodLabel); ?>';
             const printDate = '<?php echo e($printDate); ?>';
-            // PERBAIKAN: Gunakan maximumFractionDigits: 0 agar tidak ada koma desimal
+
             const formatRp = (num) => {
                 const val = parseFloat(num);
                 if (isNaN(val) || val <= 0) return '-';
@@ -682,67 +747,138 @@
                 }).format(val);
             };
 
+            const formatRpZero = (num) => {
+                const val = parseFloat(num);
+                if (isNaN(val)) return '0';
+                return new Intl.NumberFormat('id-ID', {
+                    maximumFractionDigits: 0
+                }).format(val);
+            };
+
             let slipsHtml = '';
             checkboxes.forEach((cb, index) => {
                 const s = cb.dataset;
-                const slip = `
-                    <div class="slip-container">
-                        <div class="bold slip-title">Slip Gaji</div>
-                        <table class="w-100">
-                            <tr><td width="30%">Bulan</td><td width="5%">:</td><td>${monthStr}</td></tr>
-                            <tr><td>Nama</td><td>:</td><td class="bold text-red">${s.name}</td></tr>
-                            <tr><td>Divisi</td><td>:</td><td>Factory</td></tr>
-                            <tr><td>Pekerjaan</td><td>:</td><td>${s.job}</td></tr>
-                        </table>
+                let slip = '';
 
-                        <div class="bold label-section">Komponen Gaji :</div>
-                        <table class="w-100">
-                            <tr><td>Bagi Hasil Upah</td><td class="val">${formatRp(s.hkrp)}</td></tr>
-                            <tr><td>Libur</td><td class="val">-</td></tr>
-                            <tr><td>Bagi Hasil Lembur</td><td class="val">${formatRp(s.otrp)}</td></tr>
-                            <tr><td>&nbsp;</td><td class="val">-</td></tr>
-                        </table>
+                if (statusFilter === 'regular') {
+                    slip = `
+                        <div class="slip-reg-container">
+                            <div class="reg-header">
+                                <div class="reg-logo">
+                                    <span style="color:#e60000; font-size:12px;">&#9650;</span><b style="font-style:italic; font-size: 15px; font-family: 'Arial Black', sans-serif;">BRIDGESTONE</b>
+                                </div>
+                                <div class="reg-company">PT.BRIDGESTONE KALIMANTAN PLANTATION</div>
+                                <div class="reg-title"><u>Slip Gaji ${fullMonthYear}</u></div>
+                            </div>
+                            
+                            <table class="reg-info-table">
+                                <tr><td width="45px">ID</td><td width="15px" class="text-center">:</td><td><b>${s.nik}</b></td></tr>
+                                <tr><td>Name</td><td class="text-center">:</td><td><b>${s.name}</b></td></tr>
+                                <tr><td>Divisi</td><td class="text-center">:</td><td>Factory 1, Hermanto Ismadi</td></tr>
+                                <tr><td>Jabatan</td><td class="text-center">:</td><td>${s.job}</td></tr>
+                            </table>
+                            
+                            <div class="reg-absen text-center">
+                                Cuti=${s.cuti}, Sakit=${s.sakit}, Izin=${s.izin}
+                            </div>
 
-                        <table class="w-100 mt-10">
-                            <tr>
-                                <td class="bold">Total :</td>
-                                <td class="val"><div class="box bold">${formatRp(s.brutto)}</div></td>
-                            </tr>
-                        </table>
+                            <div class="reg-section">
+                                <div class="reg-sec-title"><b>Rincian Upah</b></div>
+                                <table class="reg-table">
+                                    <tr><td width="45%">Gaji</td><td width="15%" class="text-right">${s.hk}</td><td width="10%" class="text-center">:</td><td width="30%" class="text-right">${formatRpZero(s.hkrp)}</td></tr>
+                                    <tr><td>Lembur</td><td class="text-right">${s.ot}</td><td class="text-center">:</td><td class="text-right">${formatRpZero(s.otrp)}</td></tr>
+                                    <tr><td>Premi Masa Kerja</td><td></td><td class="text-center">:</td><td class="text-right">${formatRp(s.tmk)}</td></tr>
+                                    <tr><td>Premi Kehadiran</td><td></td><td class="text-center">:</td><td class="text-right">-</td></tr>
+                                    <tr><td>Insentif Produksi</td><td></td><td class="text-center">:</td><td class="text-right">-</td></tr>
+                                    <tr><td>Borongan</td><td></td><td class="text-center">:</td><td class="text-right">-</td></tr>
+                                    <tr><td><b>Total Gaji Kotor</b></td><td></td><td class="text-center">:</td><td class="text-right"><b>${formatRpZero(s.brutto)}</b></td></tr>
+                                </table>
+                            </div>
 
-                        <div class="bold label-section">Potongan :</div>
-                        <table class="w-100">
-                            <tr><td>SPSI</td><td class="val">${formatRp(s.spsi)}</td></tr>
-                            <tr><td>Astek</td><td class="val">${formatRp(s.astek)}</td></tr>
-                            <tr><td>Listrik</td><td class="val">${formatRp(s.listrik)}</td></tr>
-                            <tr><td>Kantin</td><td class="val">${formatRp(s.kantin)}</td></tr>
-                            <tr><td>Spd. Motor</td><td class="val">${formatRp(s.spdmotor)}</td></tr>
-                            <tr><td>BRI / Bank</td><td class="val">${formatRp(s.bank)}</td></tr>
-                            <tr><td>Lain-Lain</td><td class="val">${formatRp(s.other)}</td></tr>
-                        </table>
+                            <div class="reg-section" style="border-top: 1px solid #000;">
+                                <div class="reg-sec-title"><b>Potongan</b></div>
+                                <table class="reg-table">
+                                    <tr><td width="60%">Absen</td><td width="10%" class="text-center">:</td><td width="30%" class="text-right">-</td></tr>
+                                    <tr><td>SPSI</td><td class="text-center">:</td><td class="text-right">${formatRp(s.spsi)}</td></tr>
+                                    <tr><td>BPJS Ket.</td><td class="text-center">:</td><td class="text-right">${formatRp(s.astek)}</td></tr>
+                                    <tr><td>BPJS Kes.</td><td class="text-center">:</td><td class="text-right">-</td></tr>
+                                    <tr><td>Listrik</td><td class="text-center">:</td><td class="text-right">${formatRp(s.listrik)}</td></tr>
+                                    <tr><td>Koperasi</td><td class="text-center">:</td><td class="text-right">${formatRp(s.bank)}</td></tr>
+                                    <tr><td>Lain-lain</td><td class="text-center">:</td><td class="text-right">${formatRp(s.other)}</td></tr>
+                                    <tr><td><b>Total Potongan</b></td><td class="text-center">:</td><td class="text-right"><b>${formatRpZero(s.totalpotongan)}</b></td></tr>
+                                </table>
+                            </div>
 
-                        <table class="w-100 mt-5">
-                            <tr>
-                                <td class="bold">Total Potongan :</td>
-                                <td class="val" style="padding-right: 8px;">${formatRp(s.totalpotongan)}</td>
-                            </tr>
-                        </table>
+                            <div class="reg-section" style="border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 3px 0; margin-top: 3px;">
+                                <table class="reg-table" style="font-size: 10px;">
+                                    <tr>
+                                        <td width="60%"><b>Total Diterima</b></td>
+                                        <td width="10%" class="text-center"><b>:</b></td>
+                                        <td width="30%" class="text-right"><b>${formatRpZero(s.netto)}</b></td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    slip = `
+                        <div class="slip-container">
+                            <div class="bold slip-title">Slip Gaji</div>
+                            <table class="w-100">
+                                <tr><td width="30%">Bulan</td><td width="5%">:</td><td>${fullMonthYear}</td></tr>
+                                <tr><td>Nama</td><td>:</td><td class="bold text-red">${s.name}</td></tr>
+                                <tr><td>Divisi</td><td>:</td><td>Factory</td></tr>
+                                <tr><td>Pekerjaan</td><td>:</td><td>${s.job}</td></tr>
+                            </table>
+                            <div class="bold label-section">Komponen Gaji :</div>
+                            <table class="w-100">
+                                <tr><td>Bagi Hasil Upah</td><td class="val">${formatRp(s.hkrp)}</td></tr>
+                                <tr><td>Libur</td><td class="val">-</td></tr>
+                                <tr><td>Bagi Hasil Lembur</td><td class="val">${formatRp(s.otrp)}</td></tr>
+                                <tr><td>Premi Kehadiran</td><td class="val">-</td></tr>
+                            </table>
+                            <table class="w-100 mt-10">
+                                <tr>
+                                    <td class="bold">Total :</td>
+                                    <td class="val"><div class="box bold">${formatRp(s.brutto)}</div></td>
+                                </tr>
+                            </table>
+                            <div class="bold label-section">Potongan :</div>
+                            <table class="w-100">
+                                <tr><td>SPSI</td><td class="val">${formatRp(s.spsi)}</td></tr>
+                                <tr><td>Astek</td><td class="val">${formatRp(s.astek)}</td></tr>
+                                <tr><td>Listrik</td><td class="val">${formatRp(s.listrik)}</td></tr>
+                                <tr><td>Kantin</td><td class="val">${formatRp(s.kantin)}</td></tr>
+                                <tr><td>Spd. Motor</td><td class="val">${formatRp(s.spdmotor)}</td></tr>
+                                <tr><td>BRI / Bank</td><td class="val">${formatRp(s.bank)}</td></tr>
+                                <tr><td>Lain-Lain</td><td class="val">${formatRp(s.other)}</td></tr>
+                            </table>
+                            <table class="w-100 mt-5">
+                                <tr>
+                                    <td class="bold">Total Potongan :</td>
+                                    <td class="val" style="padding-right: 8px;">${formatRp(s.totalpotongan)}</td>
+                                </tr>
+                            </table>
+                            <table class="w-100 mt-10">
+                                <tr>
+                                    <td class="bold">Total Upah Bagi Hasil</td>
+                                    <td class="val"><div class="box bold">${formatRp(s.netto)}</div></td>
+                                </tr>
+                            </table>
+                            <div class="text-center signature-area">Gn. Batu, ${printDate}</div>
+                        </div>
+                    `;
+                }
 
-                        <table class="w-100 mt-10">
-                            <tr>
-                                <td class="bold">Total Upah Bagi Hasil</td>
-                                <td class="val"><div class="box bold">${formatRp(s.netto)}</div></td>
-                            </tr>
-                        </table>
-
-                        <div class="text-center signature-area">Gn. Batu, ${printDate}</div>
-                    </div>
-                `;
                 slipsHtml += slip;
-                if ((index + 1) % 4 === 0 && index !== checkboxes.length - 1) {
+
+                const itemsPerPage = statusFilter === 'regular' ? 6 : 4;
+                if ((index + 1) % itemsPerPage === 0 && index !== checkboxes.length - 1) {
                     slipsHtml += '<div class="page-break"></div>';
                 }
             });
+
+            const pageOrientation = statusFilter === 'regular' ? 'landscape' : 'portrait';
 
             const printWindow = window.open('', '_blank');
             printWindow.document.write(`
@@ -750,21 +886,40 @@
                 <head>
                     <title>Cetak Slip Gaji</title>
                     <style>
-                        @page { size: A4 portrait; margin: 10mm; }
-                        body { font-family: Arial, sans-serif; font-size: 11px; margin: 0; padding: 0; color: #000; display: flex; flex-wrap: wrap; align-content: flex-start; }
-                        .slip-container { border: 3px double #000; width: 46%; height: 48vh; box-sizing: border-box; padding: 12px 15px; margin: 1vh 2%; page-break-inside: avoid; }
+                        @page { size: A4 ${pageOrientation}; margin: 8mm; }
+                        body { font-family: Arial, sans-serif; font-size: 11px; margin: 0; padding: 0; color: #000; }
+                        
+                        /* --- CSS REGULAR BSKP --- */
+                        .slip-reg-container { border: 1px solid #000; width: 31.3%; height: 95mm; box-sizing: border-box; padding: 4mm; margin: 1.5mm 1%; float: left; overflow: hidden; page-break-inside: avoid; }
+                        .reg-header { text-align: center; margin-bottom: 3px; }
+                        .reg-logo { margin-bottom: 0px; line-height: 1; }
+                        .reg-company { font-size: 8px; margin-bottom: 2px; }
+                        .reg-title { font-size: 11px; font-weight: bold; margin-bottom: 2px; }
+                        .reg-info-table { width: 100%; margin-bottom: 3px; font-size: 9px; line-height: 1.1; }
+                        .reg-info-table td { padding: 0; }
+                        .reg-absen { font-size: 8.5px; margin-bottom: 3px; padding-bottom: 2px; border-bottom: 1px dashed #000; }
+                        .reg-section { padding: 1.5px 0; }
+                        .reg-sec-title { font-size: 9px; margin-bottom: 1px; }
+                        .reg-table { width: 100%; border-collapse: collapse; font-size: 8.5px; line-height: 1.1; }
+                        .reg-table td { padding: 0.5px 0; vertical-align: middle; }
+                        
+                        /* --- CSS CONTRACT FL --- */
+                        .slip-container { border: 3px double #000; width: 47.5%; height: 47vh; box-sizing: border-box; padding: 12px 15px; margin: 0.5vh 1%; float: left; page-break-inside: avoid; }
+                        
+                        /* --- GLOBAL CSS --- */
                         .w-100 { width: 100%; border-collapse: collapse; }
                         td { padding: 1px 0; vertical-align: top; }
                         .val { text-align: right; }
+                        .text-right { text-align: right; }
+                        .text-center { text-align: center; }
                         .bold { font-weight: bold; }
                         .text-red { color: #dc2626 !important; }
                         .box { border: 1px solid #000; padding: 2px 6px; display: inline-block; min-width: 80px; text-align: right; }
-                        .text-center { text-align: center; }
                         .mt-5 { margin-top: 5px; } .mt-10 { margin-top: 10px; }
                         .label-section { margin-top: 10px; margin-bottom: 3px; }
                         .slip-title { font-size: 13px; margin-bottom: 8px; }
                         .signature-area { margin-top: 15px; }
-                        .page-break { page-break-after: always; width: 100%; height: 0; margin: 0; border: 0; }
+                        .page-break { clear: both; page-break-after: always; width: 100%; height: 0; margin: 0; border: 0; }
                     </style>
                 </head>
                 <body>

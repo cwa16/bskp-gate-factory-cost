@@ -10,6 +10,13 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"
         integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
+    <style>
+        #page-content-wrapper {
+            flex: 1;
+            min-width: 0;
+            background-color: #f8fafc;
+        }
+    </style>
 </head>
 
 <body>
@@ -69,12 +76,18 @@
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        var el = document.getElementById("wrapper");
+        var wrapper = document.getElementById("wrapper");
         var toggleButton = document.getElementById("menu-toggle");
 
-        toggleButton.onclick = function() {
-            el.classList.toggle("sb-sidenav-toggled");
-        };
+        if (toggleButton) {
+            toggleButton.onclick = function() {
+                if (typeof toggleSidebar === "function") {
+                    toggleSidebar();
+                } else {
+                    wrapper.classList.toggle("sb-sidenav-toggled");
+                }
+            };
+        }
     </script>
     @stack('scripts')
 </body>

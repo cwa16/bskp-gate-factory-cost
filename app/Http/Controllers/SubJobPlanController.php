@@ -42,6 +42,16 @@ class SubJobPlanController extends Controller
             ->orderBy('jabatan', 'asc')
             ->get();
 
+            // Grup 3: Contract BSKP
+        $contractBskpEmps = DB::table('users')
+            ->select('id', 'nik', 'name', 'jabatan', 'status')
+            ->where('active', 'yes')
+            ->where('dept', 'Factory')
+            ->whereNotIn('jabatan', ['Asst Mng', 'Adm B', 'Mdr', 'HM'])
+            ->where('status', 'Contract BSKP')
+            ->orderBy('jabatan', 'asc')
+            ->get();
+
         // 3. Ambil Data Budget Existing (Value = ID Sub Job)
         $budgetRaw = DB::table('user_sub_job_budgets')
             ->join('users', function ($join) {
@@ -50,7 +60,7 @@ class SubJobPlanController extends Controller
             ->select('users.nik', 'user_sub_job_budgets.work_date', 'user_sub_job_budgets.sub_job', 'user_sub_job_budgets.ot', 'user_sub_job_budgets.status')
             ->whereMonth('user_sub_job_budgets.work_date', $month)
             ->whereYear('user_sub_job_budgets.work_date', $year)
-            ->whereIn('user_sub_job_budgets.status', ['Regular', 'Contract FL'])
+            ->whereIn('user_sub_job_budgets.status', ['Regular', 'Contract FL', 'Contract BSKP'])
             ->get();
 
         // Mapping: [nik][tanggal] => sub_job_id (int)
@@ -63,7 +73,7 @@ class SubJobPlanController extends Controller
         }
 
         return view('sub-job-plan.index', compact(
-            'regularEmps', 'contractEmps',
+            'regularEmps', 'contractEmps', 'contractBskpEmps',
             'daysInMonth', 'month', 'year',
             'subJobs',
             'existingBudgets'

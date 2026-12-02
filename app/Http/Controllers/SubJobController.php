@@ -1,64 +1,125 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Jobs\ProcessAttendanceSync;
 use Carbon\Carbon;
+use Carbon\CarbonPeriod;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
+
+// MENGIMPORT QUEUE JOB
 
 class SubJobController extends Controller
 {
     public function index(Request $request)
     {
-        if ($request->has('btn_filter')) {
-            if ($request->input('btn_filter') == '2') {
-                $month = $request->input('month', date('n'));
-                $year  = $request->input('year', date('Y'));
+        // Ambil rentang tanggal (default: awal s/d akhir bulan berjalan)
+        $startDate = $request->input('start_date', Carbon::now()->startOfMonth()->format('Y-m-d'));
+        $endDate   = $request->input('end_date', Carbon::now()->endOfMonth()->format('Y-m-d'));
 
-                if (method_exists($this, 'syncAttendanceToSubJobs')) {
-                    $this->syncAttendanceToSubJobs($month, $year);
-                }
-                return Redirect::back();
-            } else {
-                $month = $request->input('month', date('n'));
-                $year  = $request->input('year', date('Y'));
-                return Redirect::route('subjob.index', ['month' => $month, 'year' => $year]);
-            }
+        // Pastikan start_date tidak lebih besar dari end_date
+        if ($startDate > $endDate) {
+            [$startDate, $endDate] = [$endDate, $startDate];
         }
 
-        $month       = (int) $request->input('month', date('n'));
-        $year        = (int) $request->input('year', date('Y'));
-        $daysInMonth = Carbon::createFromDate($year, $month)->daysInMonth;
+        if ($request->has('btn_filter')) {
+            if ($request->input('btn_filter') == '2') {
+                // Jika rentang lintas bulan, dispatch Job untuk setiap bulan yang tercakup
+                $periodMonths = CarbonPeriod::create(
+                    Carbon::parse($startDate)->startOfMonth(),
+                    '1 month',
+                    Carbon::parse($endDate)->startOfMonth()
+                );
 
-        $costs         = DB::table('master_costs')->where('year', $year)->pluck('cost_per_day', 'status')->toArray();
-        $umrTotal      = DB::table('master_umr')->where('year', $year)->value('total') ?? 0;
-        $otRatePerHour = $umrTotal > 0 ? ($umrTotal / 173) : 0;
+                foreach ($periodMonths as $dt) {
+                    ProcessAttendanceSync::dispatch($dt->month, $dt->year)->onQueue('factory_cost_queue');
+                }
+
+                return Redirect::route('subjob.index', [
+                    'start_date' => $startDate,
+                    'end_date'   => $endDate,
+                ])->with('success', 'Proses Tarik Data sedang berjalan di latar belakang. Silakan refresh halaman beberapa saat lagi.');
+            }
+
+            return Redirect::route('subjob.index', [
+                'start_date' => $startDate,
+                'end_date'   => $endDate,
+            ]);
+        }
+
+        $startCarbon  = Carbon::parse($startDate);
+        $endCarbon    = Carbon::parse($endDate);
+        $month        = (int) $endCarbon->month; // Acuan bulan untuk potongan gaji
+        $year         = (int) $endCarbon->year;  // Acuan tahun untuk UMR & master cost
+        $isCrossMonth = $startCarbon->format('Y-m') !== $endCarbon->format('Y-m');
+
+        $periodLabel = ($startCarbon->isStartOfMonth() && $endCarbon->isEndOfMonth() && ! $isCrossMonth)
+            ? $startCarbon->translatedFormat('F Y')
+            : $startCarbon->translatedFormat('d M Y') . ' - ' . $endCarbon->translatedFormat('d M Y');
+
+        $costs       = DB::table('master_costs')->where('year', $year)->pluck('cost_per_day', 'status')->toArray();
+        $umrByKind   = DB::table('master_umr')->where('year', $year)->pluck('total', 'kind')->toArray();
+        $umrFl       = (float) ($umrByKind['FL'] ?? 0);
+        $umrPermanen = (float) ($umrByKind['Permanen'] ?? 0);
 
         $employees = DB::table('users')
             ->select('id', 'nik', 'name', 'jabatan', 'status')
             ->where('active', 'yes')
             ->where('dept', 'Factory')
-            ->whereNotIn('jabatan', ['Adm A', 'Adm B', 'Asst Mng', 'HM', 'Mdr'])
-            ->whereIn('status', ['Regular', 'Contract FL'])
+            ->whereNotIn('jabatan', ['Adm A', 'Adm B', 'Asst Mng', 'HM'])
+            ->whereIn('status', ['Regular', 'Contract FL', 'Contract BSKP'])
             ->orderBy('status', 'desc')
             ->orderBy('nik')
             ->get();
 
-        $holidaysRaw = DB::table('holidays')->whereMonth('date', $month)->whereYear('date', $year)->get(['date', 'info']);
-        $holidayMap  = [];
-        foreach ($holidaysRaw as $h) {
+        // Filter hari libur berdasarkan rentang tanggal
+        $holidaysData = DB::table('holidays')
+            ->whereBetween('date', [$startDate, $endDate])
+            ->get(['date', 'info']);
+
+        $holidayMap = [];
+        foreach ($holidaysData as $h) {
             $holidayMap[$h->date] = $h->info;
         }
 
+        // Bangun daftar tanggal dalam rentang & hitung total hari kerja
+        $dateList      = [];
+        $totalWorkDays = 0;
+        $period        = CarbonPeriod::create($startCarbon, $endCarbon);
+
+        foreach ($period as $dateObj) {
+            $dateStr     = $dateObj->format('Y-m-d');
+            $isSunday    = $dateObj->isSunday();
+            $isFriday    = $dateObj->isFriday();
+            $holidayInfo = $holidayMap[$dateStr] ?? null;
+            $isHoliday   = $isSunday || ! is_null($holidayInfo);
+            $holidayName = $holidayInfo ?? ($isSunday ? 'Minggu' : '');
+
+            if (! $isHoliday) {
+                $totalWorkDays++;
+            }
+
+            $dateList[] = [
+                'date'       => $dateStr,
+                'label'      => $isCrossMonth ? $dateObj->format('j/n') : $dateObj->format('j'),
+                'is_sunday'  => $isSunday,
+                'is_friday'  => $isFriday,
+                'is_holiday' => $isHoliday,
+                'holiday_nm' => $holidayName,
+            ];
+        }
+
+        // Filter absensi/sub job berdasarkan rentang tanggal
         $subJobsRaw = DB::table('user_sub_jobs')
             ->join('sub_jobs', 'user_sub_jobs.sub_job', '=', 'sub_jobs.id')
             ->select(
                 'user_sub_jobs.nik', 'user_sub_jobs.work_date', 'user_sub_jobs.hk',
                 'user_sub_jobs.ot', 'user_sub_jobs.ot_rev', 'user_sub_jobs.desc',
-                'user_sub_jobs.qty', 'sub_jobs.payment_system'
+                'user_sub_jobs.qty', 'sub_jobs.payment_system', 'sub_jobs.area'
             )
-            ->whereMonth('user_sub_jobs.work_date', $month)
-            ->whereYear('user_sub_jobs.work_date', $year)
+            ->whereDate('user_sub_jobs.work_date', '>=', $startDate)
+            ->whereDate('user_sub_jobs.work_date', '<=', $endDate)
             ->get();
 
         $dataMap = [];
@@ -67,34 +128,35 @@ class SubJobController extends Controller
 
             if (! isset($dataMap[$row->nik][$dateOnly])) {
                 $dataMap[$row->nik][$dateOnly] = [
-                    'has_borongan' => false, 'hk' => 0, 'ot' => 0, 'ot_rev' => null, 'desc' => '',
+                    'has_borongan' => false, 'hk' => 0, 'ot' => 0, 'ot_rev' => null, 'desc' => '', 'area' => '',
                 ];
             }
 
             if ($row->payment_system == 'borongan' && (float) $row->qty > 0) {
                 $dataMap[$row->nik][$dateOnly]['has_borongan'] = true;
+                $dataMap[$row->nik][$dateOnly]['area']         = $row->area;
             } else {
                 $specialCodes = ['CT', 'CB', 'CH', 'CLL', 'CL', 'S'];
-                $cleanDesc    = strtoupper(trim($row->desc));
+                $cleanDesc    = strtoupper(trim((string) $row->desc));
 
-                if (in_array($cleanDesc, $specialCodes)) {
-                    $hkVal = 1;
-                } else {
-                    $hkVal = is_numeric($row->hk) ? (float) $row->hk : 0;
-                }
+                $hkVal = in_array($cleanDesc, $specialCodes)
+                    ? 1
+                    : (is_numeric($row->hk) ? (float) $row->hk : 0);
 
                 $otVal = (float) $row->ot;
 
                 $dataMap[$row->nik][$dateOnly]['hk'] = max($dataMap[$row->nik][$dateOnly]['hk'], $hkVal);
                 $dataMap[$row->nik][$dateOnly]['ot'] = max($dataMap[$row->nik][$dateOnly]['ot'], $otVal);
 
-                if (! is_null($row->ot_rev) && trim($row->ot_rev) !== '') {
+                if (! is_null($row->ot_rev) && trim((string) $row->ot_rev) !== '') {
                     $dataMap[$row->nik][$dateOnly]['ot_rev'] = max((float) $dataMap[$row->nik][$dateOnly]['ot_rev'], (float) $row->ot_rev);
                 }
 
                 if ($row->desc && $dataMap[$row->nik][$dateOnly]['desc'] === '') {
                     $dataMap[$row->nik][$dateOnly]['desc'] = $row->desc;
                 }
+
+                $dataMap[$row->nik][$dateOnly]['area'] = $row->area;
             }
         }
 
@@ -104,11 +166,15 @@ class SubJobController extends Controller
             $deductionsMap[$d->nik] = $d;
         }
 
+        $tmkMap = DB::table('tunjangan_masa_kerjas')->pluck('nominal', 'nik')->toArray();
+
         $matrix         = [];
         $employeeTotals = [];
 
         foreach ($employees as $emp) {
             $empRate           = $costs[$emp->status] ?? 0;
+            $empUmr        = strtolower(trim($emp->status)) === 'contract fl' ? $umrFl : $umrPermanen;
+            $otRatePerHour = $empUmr > 0 ? ($empUmr / 173) : 0;
             $empTotalHk        = 0;
             $empTotalOt        = 0;
             $empTotalPayableOt = 0;
@@ -116,15 +182,15 @@ class SubJobController extends Controller
             $empTotalHkRp      = 0;
             $empTotalOtRp      = 0;
 
-            for ($d = 1; $d <= $daysInMonth; $d++) {
-                $dateObj = Carbon::createFromDate($year, $month, $d);
-                $dateStr = $dateObj->format('Y-m-d');
+            $weekBlocks   = [];
+            $currentBlock = [];
 
-                $isSunday    = $dateObj->isSunday();
-                $isFriday    = $dateObj->isFriday();
-                $holidayInfo = $holidayMap[$dateStr] ?? null;
-                $isHoliday   = $isSunday || ! is_null($holidayInfo);
-                $holidayName = $holidayInfo ?? ($isSunday ? 'Minggu' : '');
+            foreach ($dateList as $dt) {
+                $dateStr     = $dt['date'];
+                $isSunday    = $dt['is_sunday'];
+                $isFriday    = $dt['is_friday'];
+                $isHoliday   = $dt['is_holiday'];
+                $holidayName = $dt['holiday_nm'];
 
                 $dayRecord = $dataMap[$emp->nik][$dateStr] ?? null;
 
@@ -136,11 +202,7 @@ class SubJobController extends Controller
 
                 if ($dayRecord) {
                     if ($dayRecord['has_borongan'] === true) {
-                        $hkVal = 0;
-                        $otVal = 0;
-                        $otRev = '';
-                        $desc  = 'BORONGAN';
-                        $hkRaw = '';
+                        $desc = 'BORONGAN';
                     } else {
                         $hkVal = $dayRecord['hk'];
                         $otVal = $dayRecord['ot'];
@@ -150,59 +212,74 @@ class SubJobController extends Controller
                     }
                 }
 
-                $finalOt = ($otRev !== '' && ! is_null($otRev)) ? (float) $otRev : $otVal;
-
-                // ====================================================================
-                // LOGIKA MULTIPLIER OT (HARI KERJA NORMAL, LIBUR & MINGGU)
-                // Berdasarkan Kepmenakertrans No. 102/MEN/VI/2004
-                // ====================================================================
+                $finalOt   = ($otRev !== '' && ! is_null($otRev)) ? (float) $otRev : $otVal;
                 $payableOt = 0;
 
                 if ($finalOt > 0) {
-                    if ($isHoliday) {
-                        // --- JIKA HARI LIBUR / MINGGU ---
-                        if ($isFriday) {
-                            // Libur Nasional di Hari Jumat (Jam Normal 5 Jam)
-                            if ($finalOt <= 5) {
-                                $payableOt = $finalOt * 2;
-                            } elseif ($finalOt <= 6) {
-                                $payableOt = (5 * 2) + (($finalOt - 5) * 3);
-                            } else {
-                                $payableOt = (5 * 2) + (1 * 3) + (($finalOt - 6) * 4);
-                            }
-                        } else {
-                            // Hari Minggu atau Libur Nasional Selain Jumat (Jam Normal 7 Jam)
-                            if ($finalOt <= 7) {
-                                $payableOt = $finalOt * 2;
-                            } elseif ($finalOt <= 8) {
-                                $payableOt = (7 * 2) + (($finalOt - 7) * 3);
-                            } else {
-                                $payableOt = (7 * 2) + (1 * 3) + (($finalOt - 8) * 4);
-                            }
-                        }
+                    if (strtolower(trim($emp->status)) === 'contract fl') {
+                        $payableOt = $finalOt;
                     } else {
-                        // --- JIKA HARI KERJA NORMAL (Senin - Jumat Non-Libur) ---
-                        // Jam 1 Pertama = x 1.5
-                        // Jam 2 dan Seterusnya = x 2
-                        if ($finalOt <= 1) {
-                            $payableOt = $finalOt * 1.5;
+                        if ($isHoliday) {
+                            if ($isFriday) {
+                                if ($finalOt <= 5) {
+                                    $payableOt = $finalOt * 2;
+                                } elseif ($finalOt <= 6) {
+                                    $payableOt = (5 * 2) + (($finalOt - 5) * 3);
+                                } else {
+                                    $payableOt = (5 * 2) + (1 * 3) + (($finalOt - 6) * 4);
+                                }
+                            } else {
+                                if ($finalOt <= 7) {
+                                    $payableOt = $finalOt * 2;
+                                } elseif ($finalOt <= 8) {
+                                    $payableOt = (7 * 2) + (($finalOt - 7) * 3);
+                                } else {
+                                    $payableOt = (7 * 2) + (1 * 3) + (($finalOt - 8) * 4);
+                                }
+                            }
                         } else {
-                            $payableOt = (1 * 1.5) + (($finalOt - 1) * 2);
+                            $payableOt = ($finalOt * 2) - 0.5;
                         }
                     }
+                }
+
+                $descUpper = strtoupper(trim((string) $desc));
+
+                if (stripos($emp->jabatan, 'W SH') !== false) {
+                    if (
+                        in_array($descUpper, ['H', 'L', 'IP', 'TA', 'MX']) ||
+                        ($descUpper === '' && $hkVal > 0) ||
+                        $finalOt > 0
+                    ) {
+                        $payableOt += 1;
+                    }
+                }
+
+                $empTotalHk += $hkVal;
+
+                $isHadir        = ($descUpper === 'H' || ($descUpper === '' && $hkVal > 0));
+                $currentBlock[] = [
+                    'isHadir'   => $isHadir,
+                    'isSunday'  => $isSunday,
+                    'isHoliday' => $isHoliday,
+                    'ot'        => $finalOt,
+                ];
+
+                if ($isSunday || $dateStr === $endDate) {
+                    $weekBlocks[] = $currentBlock;
+                    $currentBlock = [];
                 }
 
                 $rupiahHk = $hkVal * $empRate;
                 $rupiahOt = $payableOt * $otRatePerHour;
 
-                $empTotalHk        += $hkVal;
                 $empTotalOt        += $finalOt;
                 $empTotalPayableOt += $payableOt;
                 $empTotalHkRp      += $rupiahHk;
                 $empTotalOtRp      += $rupiahOt;
                 $empTotalRp        += ($rupiahHk + $rupiahOt);
 
-                $matrix[$emp->nik][$d] = [
+                $matrix[$emp->nik][$dateStr] = [
                     'hk_raw'     => $hkRaw,
                     'hk'         => $hkVal,
                     'ot'         => $otVal,
@@ -214,6 +291,35 @@ class SubJobController extends Controller
                     'holiday_nm' => $holidayName,
                 ];
             }
+
+            $calcPremi = 0;
+            // $persentaseHk = $totalWorkDays > 0 ? ($empTotalHk / $totalWorkDays) : 0;
+
+            // if ($persentaseHk > 0.8) {
+            //     foreach ($weekBlocks as $block) {
+            //         $isPerfect   = true;
+            //         $daysInBlock = count($block);
+
+            //         foreach ($block as $b) {
+            //             if ($b['isSunday']) {
+            //                 if ($b['ot'] <= 0) {
+            //                     $isPerfect = false;
+            //                 }
+            //             } else {
+            //                 if (! $b['isHadir'] && ! $b['isHoliday']) {
+            //                     $isPerfect = false;
+            //                 }
+            //             }
+            //         }
+
+            //         if ($isPerfect) {
+            //             $calcPremi += (50000 / 7) * $daysInBlock;
+            //         }
+            //     }
+            // }
+
+            $tmkVal     = (float) ($tmkMap[$emp->nik] ?? 0);
+            $empTotalRp += ($calcPremi + $tmkVal);
 
             $ded       = $deductionsMap[$emp->nik] ?? null;
             $spsi      = $ded ? (float) $ded->spsi : 0;
@@ -231,6 +337,8 @@ class SubJobController extends Controller
                 'total_hk'       => $empTotalHk,
                 'total_ot'       => $empTotalOt,
                 'total_ot_final' => $empTotalPayableOt,
+                'total_premi'    => $calcPremi,
+                'total_tmk'      => $tmkVal,
                 'total_rp'       => $empTotalRp,
                 'total_hk_rp'    => $empTotalHkRp,
                 'total_ot_rp'    => $empTotalOtRp,
@@ -241,7 +349,10 @@ class SubJobController extends Controller
             ];
         }
 
-        return view('sub-job.index', compact('employees', 'matrix', 'employeeTotals', 'daysInMonth', 'month', 'year'));
+        return view('sub-job.index', compact(
+            'employees', 'matrix', 'employeeTotals', 'dateList',
+            'startDate', 'endDate', 'periodLabel', 'month', 'year'
+        ));
     }
 
     public function revise(Request $request)
@@ -256,192 +367,297 @@ class SubJobController extends Controller
         return response()->json(['success' => true]);
     }
 
-    private function syncAttendanceToSubJobs($month, $year)
-    {
-        $holidays = DB::table('holidays')->whereMonth('date', $month)->whereYear('date', $year)->pluck('date')->toArray();
-
-        $startDate = \Carbon\Carbon::create($year, $month, 1)->format('Y-m-d');
-        $endDate   = \Carbon\Carbon::create($year, $month, 1)->endOfMonth()->addDay()->format('Y-m-d');
-
-        $validAttendance = DB::table('test_absen_regs')
-            ->join('users', 'test_absen_regs.user_id', '=', 'users.nik')
-            ->select('users.nik', 'test_absen_regs.date', 'test_absen_regs.overtime_hour', 'test_absen_regs.overtime_minute', 'test_absen_regs.desc', 'test_absen_regs.start_work', 'test_absen_regs.end_work')
-            ->whereBetween('test_absen_regs.date', [$startDate, $endDate])
-            ->get();
-
-        foreach ($validAttendance as $row) {
-            $workDate = $row->date;
-            if (! empty($row->start_work)) {
-                $startHour = (int) date('H', strtotime($row->start_work));
-                if ($startHour >= 20) {
-                    if (strlen(trim($row->start_work)) > 10) {
-                        $workDate = \Carbon\Carbon::parse($row->start_work)->format('Y-m-d');
-                    } else {
-                        $workDate = \Carbon\Carbon::parse($row->date)->subDay()->format('Y-m-d');
-                    }
-                }
-            }
-
-            $carbonDate = \Carbon\Carbon::parse($workDate);
-            if ($carbonDate->month != $month) {continue;}
-
-            $isSunday  = $carbonDate->isSunday();
-            $isFriday  = $carbonDate->isFriday();
-            $isHoliday = in_array($workDate, $holidays);
-
-            $jamUtama   = (int) ($row->overtime_hour ?? 0);
-            $menit      = (int) ($row->overtime_minute ?? 0);
-            $tambahan   = ($menit >= 30) ? 0.5 : 0;
-            $roundedJam = $jamUtama + $tambahan;
-
-            // ====================================================================
-            // KOREKSI MESIN ABSEN: OT HARI JUMAT (Jam Normal = 5 Jam)
-            // ====================================================================
-            // Karena mesin memukul rata 7 jam/hari, maka OT di hari Jumat kurang 2 jam jika karyawan pulang sore.
-            if ($isFriday && ! empty($row->start_work) && ! empty($row->end_work)) {
-                $start = \Carbon\Carbon::parse($row->start_work);
-                $end   = \Carbon\Carbon::parse($row->end_work);
-
-                $totalMinutes = $start->diffInMinutes($end);
-
-                // Normal Jumat = 5 Jam Kerja + 1 Jam Istirahat = 6 Jam (360 menit) di pabrik
-                if ($totalMinutes > 360) {
-                    $otMinutes    = $totalMinutes - 360;
-                    $calcJam      = floor($otMinutes / 60);
-                    $calcTambahan = (($otMinutes % 60) >= 30) ? 0.5 : 0;
-
-                    // Gunakan nilai terbesar (Jika mesin salah hitung, pakai kalkulasi ini)
-                    $roundedJam = max($roundedJam, $calcJam + $calcTambahan);
-                }
-            }
-
-            if (strtoupper($row->desc) === 'MX' && ! $isFriday && $roundedJam > 0) {
-                $roundedJam = max(0, $roundedJam - 1);
-            }
-
-            $isAbsent = ! in_array($row->desc, ['H', 'TA', 'L']);
-            $hkValue  = ($isSunday || $isHoliday || $isAbsent) ? 0 : 1;
-
-            DB::table('user_sub_jobs')->updateOrInsert(
-                ['nik' => $row->nik, 'work_date' => $workDate],
-                ['hk' => $hkValue, 'ot' => $roundedJam, 'desc' => $row->desc, 'updated_at' => now(), 'start_work' => $row->start_work ?? null, 'end_work' => $row->end_work ?? null]
-            );
-        }
-    }
-
     public function wagesSummary(Request $request)
     {
-        $month = (int) $request->input('month', date('n'));
-        $year  = (int) $request->input('year', date('Y'));
-        $data  = $this->getWagesData($month, $year);
-        return view('sub-job.wages-summary', array_merge($data, ['month' => $month, 'year' => $year]));
+        $month  = (int) $request->input('month', date('n'));
+        $year   = (int) $request->input('year', date('Y'));
+        $area   = $request->input('area');
+        $status = $request->input('status');
+
+        $listAreas = DB::table('sub_jobs')
+            ->select('area')
+            ->whereNotNull('area')
+            ->where('area', '!=', '')
+            ->distinct()
+            ->orderBy('area')
+            ->pluck('area');
+
+        $data = $this->getWagesData($month, $year, $area, $status);
+
+        return view('sub-job.wages-summary', array_merge($data, [
+            'month'     => $month,
+            'year'      => $year,
+            'area'      => $area,
+            'status'    => $status,
+            'listAreas' => $listAreas,
+        ]));
     }
 
-    private function getWagesData($month, $year)
+    private function getWagesData($month, $year, $areaFilter = null, $statusFilter = null)
     {
-        $costs         = DB::table('master_costs')->where('year', $year)->pluck('cost_per_day', 'status')->toArray();
-        $umrTotal      = DB::table('master_umr')->where('year', $year)->value('total') ?? 0;
-        $otRatePerHour = $umrTotal > 0 ? ($umrTotal / 173) : 0;
+        $daysInMonth = Carbon::createFromDate($year, $month)->daysInMonth;
+
+        $costs       = DB::table('master_costs')->where('year', $year)->pluck('cost_per_day', 'status')->toArray();
+        $umrByKind   = DB::table('master_umr')->where('year', $year)->pluck('total', 'kind')->toArray();
+        $umrFl       = (float) ($umrByKind['FL'] ?? 0);
+        $umrPermanen = (float) ($umrByKind['Permanen'] ?? 0);
 
         $holidaysRaw = DB::table('holidays')->whereMonth('date', $month)->whereYear('date', $year)->pluck('date')->toArray();
+        $tmkMap      = DB::table('tunjangan_masa_kerjas')->pluck('nominal', 'nik')->toArray();
 
-        $employees = DB::table('users')
+        $totalWorkDays = 0;
+        for ($d = 1; $d <= $daysInMonth; $d++) {
+            $dateObj   = Carbon::createFromDate($year, $month, $d);
+            $dateStr   = $dateObj->format('Y-m-d');
+            $isHoliday = $dateObj->isSunday() || in_array($dateStr, $holidaysRaw);
+            if (! $isHoliday) {
+                $totalWorkDays++;
+            }
+        }
+
+        $employeesQuery = DB::table('users')
             ->where('active', 'yes')->where('dept', 'Factory')
-            ->whereNotIn('jabatan', ['Adm A', 'Adm B', 'Asst Mng', 'HM', 'Mdr'])
-            ->whereIn('status', ['Regular', 'Contract FL'])
-            ->get();
+            ->whereNotIn('jabatan', ['Adm A', 'Adm B', 'Asst Mng', 'HM'])
+            ->whereIn('status', ['Regular', 'Contract FL', 'Contract BSKP']);
+
+        if (! empty($statusFilter)) {
+            $employeesQuery->where('status', $statusFilter);
+        }
+
+        $employees = $employeesQuery->get();
 
         $subJobsRaw = DB::table('user_sub_jobs')
             ->join('sub_jobs', 'user_sub_jobs.sub_job', '=', 'sub_jobs.id')
             ->whereMonth('user_sub_jobs.work_date', $month)
             ->whereYear('user_sub_jobs.work_date', $year)
+            ->select(
+                'user_sub_jobs.nik', 'user_sub_jobs.work_date', 'user_sub_jobs.hk',
+                'user_sub_jobs.ot', 'user_sub_jobs.ot_rev', 'user_sub_jobs.desc',
+                'user_sub_jobs.qty', 'sub_jobs.payment_system', 'sub_jobs.area'
+            )
             ->get();
 
-        $employeeTotals = [];
+        // Mapping absensi harian (100% identik dengan SubJobController::index & CostPerKgController)
+        $dataMap = [];
+        foreach ($subJobsRaw as $row) {
+            $dateOnly = date('Y-m-d', strtotime($row->work_date));
+
+            if (! isset($dataMap[$row->nik][$dateOnly])) {
+                $dataMap[$row->nik][$dateOnly] = [
+                    'has_borongan' => false, 'hk' => 0, 'ot' => 0, 'ot_rev' => null, 'desc' => '', 'area' => '',
+                ];
+            }
+
+            if ($row->payment_system == 'borongan' && (float) $row->qty > 0) {
+                $dataMap[$row->nik][$dateOnly]['has_borongan'] = true;
+                $dataMap[$row->nik][$dateOnly]['area']         = $row->area;
+            } else {
+                $specialCodes = ['CT', 'CB', 'CH', 'CLL', 'CL', 'S'];
+                $cleanDesc    = strtoupper(trim((string) $row->desc));
+
+                $hkVal = in_array($cleanDesc, $specialCodes)
+                    ? 1
+                    : (is_numeric($row->hk) ? (float) $row->hk : 0);
+
+                $otVal = (float) $row->ot;
+
+                $dataMap[$row->nik][$dateOnly]['hk'] = max($dataMap[$row->nik][$dateOnly]['hk'], $hkVal);
+                $dataMap[$row->nik][$dateOnly]['ot'] = max($dataMap[$row->nik][$dateOnly]['ot'], $otVal);
+
+                if (! is_null($row->ot_rev) && trim((string) $row->ot_rev) !== '') {
+                    $dataMap[$row->nik][$dateOnly]['ot_rev'] = max((float) $dataMap[$row->nik][$dateOnly]['ot_rev'], (float) $row->ot_rev);
+                }
+
+                if ($row->desc && $dataMap[$row->nik][$dateOnly]['desc'] === '') {
+                    $dataMap[$row->nik][$dateOnly]['desc'] = $row->desc;
+                }
+
+                $dataMap[$row->nik][$dateOnly]['area'] = $row->area;
+            }
+        }
+
+        $employeeTotals    = [];
+        $filteredEmployees = [];
+
         foreach ($employees as $emp) {
+            $empRecords = $subJobsRaw->where('nik', $emp->nik);
+
+            $finalArea = $empRecords->pluck('area')->filter()->unique()->implode(', ');
+
+            if (! empty($areaFilter) && stripos($finalArea, $areaFilter) === false) {
+                continue;
+            }
+
+            $filteredEmployees[] = $emp;
+
             $empRate           = $costs[$emp->status] ?? 0;
+            $empUmr            = strtolower(trim($emp->status)) === 'contract fl' ? $umrFl : $umrPermanen;
+            $otRatePerHour     = $empUmr > 0 ? ($empUmr / 173) : 0;
             $empTotalHk        = 0;
+            $empCountCT        = 0;
+            $empCountCB        = 0;
+            $empCountS         = 0;
             $empTotalOt        = 0;
             $empTotalPayableOt = 0;
             $empTotalHkRp      = 0;
             $empTotalOtRp      = 0;
 
-            $empRecords = $subJobsRaw->where('nik', $emp->nik);
-            $grouped    = $empRecords->groupBy(function ($item) {return date('Y-m-d', strtotime($item->work_date));});
+            $weekBlocks   = [];
+            $currentBlock = [];
 
-            foreach ($grouped as $date => $recs) {
-                $maxHk    = $recs->max('hk');
-                $maxOt    = $recs->max('ot');
-                $maxOtRev = $recs->max('ot_rev');
-
-                $descList  = $recs->pluck('desc')->toArray();
-                $isSpecial = false;
-                foreach ($descList as $dsc) {
-                    if (in_array(strtoupper(trim($dsc)), ['CT', 'CB', 'CH', 'CLL', 'CL', 'S'])) {
-                        $isSpecial = true;
-                        break;
-                    }
-                }
-                $finalHk = $isSpecial ? 1 : (float) $maxHk;
-                $finalOt = (! is_null($maxOtRev) && trim($maxOtRev) !== '') ? (float) $maxOtRev : (float) $maxOt;
-
-                $dateObj   = Carbon::parse($date);
+            for ($d = 1; $d <= $daysInMonth; $d++) {
+                $dateObj   = Carbon::createFromDate($year, $month, $d);
+                $dateStr   = $dateObj->format('Y-m-d');
                 $isSunday  = $dateObj->isSunday();
                 $isFriday  = $dateObj->isFriday();
-                $isHoliday = $isSunday || in_array($date, $holidaysRaw);
+                $isHoliday = $isSunday || in_array($dateStr, $holidaysRaw);
 
-                $payableOt = $finalOt;
+                $dayRecord = $dataMap[$emp->nik][$dateStr] ?? null;
 
-                if ($isHoliday && $finalOt > 0) {
-                    if ($isFriday) {
-                        if ($finalOt <= 5) {
-                            $payableOt = $finalOt * 2;
-                        } elseif ($finalOt <= 6) {
-                            $payableOt = (5 * 2) + (($finalOt - 5) * 3);
-                        } else {
-                            $payableOt = (5 * 2) + (1 * 3) + (($finalOt - 6) * 4);
-                        }
+                $hkVal = 0;
+                $otVal = 0;
+                $otRev = '';
+                $desc  = '';
+
+                if ($dayRecord) {
+                    if ($dayRecord['has_borongan'] === true) {
+                        $desc = 'BORONGAN';
                     } else {
-                        if ($finalOt <= 7) {
-                            $payableOt = $finalOt * 2;
-                        } elseif ($finalOt <= 8) {
-                            $payableOt = (7 * 2) + (($finalOt - 7) * 3);
+                        $hkVal = $dayRecord['hk'];
+                        $otVal = $dayRecord['ot'];
+                        $otRev = $dayRecord['ot_rev'];
+                        $desc  = $dayRecord['desc'];
+                    }
+                }
+
+                $finalOt   = ($otRev !== '' && ! is_null($otRev)) ? (float) $otRev : $otVal;
+                $payableOt = 0;
+
+                if ($finalOt > 0) {
+                    if (strtolower(trim($emp->status)) === 'contract fl') {
+                        $payableOt = $finalOt;
+                    } else {
+                        if ($isHoliday) {
+                            if ($isFriday) {
+                                if ($finalOt <= 5) {$payableOt = $finalOt * 2;} elseif ($finalOt <= 6) {$payableOt = (5 * 2) + (($finalOt - 5) * 3);} else { $payableOt = (5 * 2) + (1 * 3) + (($finalOt - 6) * 4);}
+                            } else {
+                                if ($finalOt <= 7) {$payableOt = $finalOt * 2;} elseif ($finalOt <= 8) {$payableOt = (7 * 2) + (($finalOt - 7) * 3);} else { $payableOt = (7 * 2) + (1 * 3) + (($finalOt - 8) * 4);}
+                            }
                         } else {
-                            $payableOt = (7 * 2) + (1 * 3) + (($finalOt - 8) * 4);
+                            // LOGIKA BARU UNTUK HARI KERJA NORMAL (REGULAR)
+                            $payableOt = ($finalOt * 2) - 0.5;
                         }
                     }
                 }
 
-                $empTotalHk        += $finalHk;
+                $descUpper = strtoupper(trim((string) $desc));
+
+                if ($descUpper === 'CT') {
+                    $empCountCT += 1;
+                } elseif ($descUpper === 'CB') {
+                    $empCountCB += 1;
+                } elseif ($descUpper === 'S') {
+                    $empCountS += 1;
+                }
+
+                if (stripos($emp->jabatan, 'W SH') !== false) {
+                    if (
+                        in_array($descUpper, ['H', 'L', 'IP', 'TA', 'MX']) ||
+                        ($descUpper === '' && $hkVal > 0) ||
+                        $finalOt > 0
+                    ) {
+                        $payableOt += 1;
+                    }
+                }
+
+                $empTotalHk += $hkVal;
+
+                $isHadir        = ($descUpper === 'H' || ($descUpper === '' && $hkVal > 0));
+                $currentBlock[] = [
+                    'isHadir'   => $isHadir,
+                    'isSunday'  => $isSunday,
+                    'isHoliday' => $isHoliday,
+                    'ot'        => $finalOt,
+                ];
+
+                if ($isSunday || $d == $daysInMonth) {
+                    $weekBlocks[] = $currentBlock;
+                    $currentBlock = [];
+                }
+
                 $empTotalOt        += $finalOt;
                 $empTotalPayableOt += $payableOt;
-                $empTotalHkRp      += ($finalHk * $empRate);
+                $empTotalHkRp      += ($hkVal * $empRate);
                 $empTotalOtRp      += ($payableOt * $otRatePerHour);
             }
 
+            $calcPremi = 0;
+            // $persentaseHk = $totalWorkDays > 0 ? ($empTotalHk / $totalWorkDays) : 0;
+
+            // if ($persentaseHk > 0.8) {
+            //     foreach ($weekBlocks as $block) {
+            //         $isPerfect   = true;
+            //         $daysInBlock = count($block);
+
+            //         foreach ($block as $b) {
+            //             if ($b['isSunday']) {
+            //                 if ($b['ot'] <= 0) {
+            //                     $isPerfect = false;
+            //                 }
+            //             } else {
+            //                 if (! $b['isHadir'] && ! $b['isHoliday']) {
+            //                     $isPerfect = false;
+            //                 }
+            //             }
+            //         }
+
+            //         if ($isPerfect) {
+            //             $calcPremi += (50000 / 7) * $daysInBlock;
+            //         }
+            //     }
+            // }
+
+            $tmkVal   = (float) ($tmkMap[$emp->nik] ?? 0);
+            $hkAktual = $empTotalHk - ($empCountCT + $empCountCB + $empCountS);
+
             $employeeTotals[$emp->nik] = [
+                'area'           => $finalArea,
+                'hk_act'         => $hkAktual,
+                'ct'             => $empCountCT,
+                'cb'             => $empCountCB,
+                's'              => $empCountS,
                 'total_hk'       => $empTotalHk,
                 'total_ot'       => $empTotalOt,
                 'total_ot_final' => $empTotalPayableOt,
+                'total_premi'    => $calcPremi,
+                'total_tmk'      => $tmkVal,
                 'total_ot_rp'    => $empTotalOtRp,
                 'total_hk_rp'    => $empTotalHkRp,
-                'total_rp'       => ($empTotalHkRp + $empTotalOtRp),
+                'total_rp'       => ($empTotalHkRp + $empTotalOtRp + $calcPremi + $tmkVal),
             ];
         }
+
+        $employees = collect($filteredEmployees);
 
         return compact('employees', 'employeeTotals');
     }
 
     public function exportSummary(Request $request)
     {
-        $month = (int) $request->input('month', date('n'));
-        $year  = (int) $request->input('year', date('Y'));
+        $month  = (int) $request->input('month', date('n'));
+        $year   = (int) $request->input('year', date('Y'));
+        $area   = $request->input('area');
+        $status = $request->input('status');
 
-        $data          = $this->getWagesData($month, $year);
-        $data['month'] = $month;
-        $data['year']  = $year;
+        $data           = $this->getWagesData($month, $year, $area, $status);
+        $data['month']  = $month;
+        $data['year']   = $year;
+        $data['area']   = $area;
+        $data['status'] = $status;
 
-        $fileName = "Wages_Summary_" . $year . "_" . $month . ".xls";
+        $areaName   = $area ? "_" . str_replace(' ', '', $area) : "";
+        $statusName = $status ? "_" . str_replace(' ', '', $status) : "";
+        $fileName   = "Wages_Summary_" . $year . "_" . $month . $areaName . $statusName . ".xls";
 
         return response(view('sub-job.export-summary', $data))
             ->header('Content-Type', 'application/vnd.ms-excel')

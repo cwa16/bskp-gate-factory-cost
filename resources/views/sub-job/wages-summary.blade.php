@@ -46,7 +46,31 @@
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h5 class="fw-bold text-dark m-0">Wages Summary - {{ \Carbon\Carbon::create(null, $month)->format('F Y') }}
                 </h5>
+
                 <form action="{{ route('subjob.summary') }}" method="GET" class="d-flex gap-2">
+
+                    <!-- TAMBAHAN: Filter Status -->
+                    <select name="status" class="form-select form-select-sm">
+                        <option value="">Semua Status</option>
+                        <option value="Regular" {{ request('status') == 'Regular' ? 'selected' : '' }}>Regular</option>
+                        <option value="Contract FL" {{ request('status') == 'Contract FL' ? 'selected' : '' }}>Contract FL
+                        </option>
+                        <option value="Contract BSKP" {{ request('status') == 'Contract BSKP' ? 'selected' : '' }}>Contract
+                            BSKP
+                        </option>
+                    </select>
+
+                    <select name="area" class="form-select form-select-sm">
+                        <option value="">Semua Area</option>
+                        @if (isset($listAreas))
+                            @foreach ($listAreas as $a)
+                                <option value="{{ $a }}" {{ request('area') == $a ? 'selected' : '' }}>
+                                    {{ $a }}
+                                </option>
+                            @endforeach
+                        @endif
+                    </select>
+
                     <select name="month" class="form-select form-select-sm">
                         @for ($m = 1; $m <= 12; $m++)
                             <option value="{{ $m }}" {{ $month == $m ? 'selected' : '' }}>
@@ -54,14 +78,18 @@
                             </option>
                         @endfor
                     </select>
+
                     <select name="year" class="form-select form-select-sm">
                         @for ($y = date('Y') - 1; $y <= date('Y') + 1; $y++)
                             <option value="{{ $y }}" {{ $year == $y ? 'selected' : '' }}>{{ $y }}
                             </option>
                         @endfor
                     </select>
+
                     <button type="submit" class="btn btn-sm btn-primary px-3">Tampilkan</button>
-                    <a href="{{ route('subjob.wages.export', ['month' => $month, 'year' => $year]) }}"
+
+                    <!-- UPDATE: Bawa parameter status ke tombol export -->
+                    <a href="{{ route('subjob.wages.export', ['month' => $month, 'year' => $year, 'area' => request('area'), 'status' => request('status')]) }}"
                         class="btn btn-sm btn-success px-3">Export</a>
                 </form>
             </div>
@@ -72,7 +100,13 @@
                         <th>No</th>
                         <th>NIK</th>
                         <th>Nama</th>
-                        <th>HK</th>
+                        <th>Status</th> <!-- Kolom Baru -->
+                        <th>Area</th>
+                        <th title="Hari Kerja Aktual">HK</th>
+                        <th title="Cuti Tahunan">CT</th>
+                        <th title="Cuti Besar">CB</th>
+                        <th title="Sakit">S</th>
+                        <th title="Total Keseluruhan Hari Dibayar">Total</th>
                         <th>Ori (jam)</th>
                         <th>Final (jam)</th>
                         <th>Rp (OT)</th>
@@ -87,7 +121,15 @@
                             <td>{{ $i + 1 }}</td>
                             <td>{{ $emp->nik }}</td>
                             <td class="fw-medium">{{ $emp->name }}</td>
-                            <td class="text-center">{{ $tot['total_hk'] }}</td>
+                            <td>{{ $emp->status }}</td> <!-- Data Baru -->
+                            <td class="text-muted">{{ $tot['area'] }}</td>
+
+                            <td class="text-center">{{ $tot['hk_act'] }}</td>
+                            <td class="text-center">{{ $tot['ct'] > 0 ? $tot['ct'] : '-' }}</td>
+                            <td class="text-center">{{ $tot['cb'] > 0 ? $tot['cb'] : '-' }}</td>
+                            <td class="text-center">{{ $tot['s'] > 0 ? $tot['s'] : '-' }}</td>
+                            <td class="text-center fw-bold">{{ $tot['total_hk'] }}</td>
+
                             <td class="text-center">{{ $tot['total_ot'] }}</td>
                             <td class="text-center">{{ $tot['total_ot_final'] }}</td>
                             <td class="text-end">{{ number_format($tot['total_ot_rp'], 0, ',', '.') }}</td>

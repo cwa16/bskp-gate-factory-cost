@@ -372,6 +372,74 @@
             </table>
         </div>
 
+        <div class="d-flex align-items-center mb-1 mt-3"><span class="badge bg-info text-dark me-2">Contract BSKP</span>
+        </div>
+        <div class="table-responsive-budget">
+            <table class="table-slim">
+                <thead>
+                    <tr>
+                        <th rowspan="2" class="sticky-col super-sticky col-no bg-head-modern">No</th>
+                        <th rowspan="2" class="sticky-col super-sticky col-nik bg-head-modern">NIK</th>
+                        <th rowspan="2" class="sticky-col super-sticky col-nama bg-head-modern">Nama</th>
+                        <th rowspan="2" class="sticky-col super-sticky col-pos bg-head-modern">Posisi</th>
+                        <th rowspan="2" class="sticky-col super-sticky col-tipe bg-head-modern">Tipe</th>
+                        <th colspan="{{ $daysInMonth }}" class="sticky-top-th bg-head-modern" style="top: 0;">
+                            {{ \Carbon\Carbon::create($year, $month)->translatedFormat('F Y') }}
+                        </th>
+                    </tr>
+                    <tr>
+                        @for ($d = 1; $d <= $daysInMonth; $d++)
+                            @php $isSun = \Carbon\Carbon::create($year, $month, $d)->isSunday(); @endphp
+                            <th class="sticky-top-th bg-head-modern {{ $isSun ? 'text-danger bg-light' : '' }}"
+                                style="top: 25px; min-width: 35px;">
+                                {{ $d }}
+                            </th>
+                        @endfor
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($contractBskpEmps as $index => $emp)
+                        <tr>
+                            <td rowspan="2" class="sticky-col col-no">{{ $index + 1 }}</td>
+                            <td rowspan="2" class="sticky-col col-nik fw-bold text-secondary">{{ $emp->nik }}</td>
+                            <td rowspan="2" class="sticky-col col-nama text-dark fw-bold">{{ $emp->name }}</td>
+                            <td rowspan="2" class="sticky-col col-pos text-muted">{{ $emp->jabatan }}</td>
+                            <td class="sticky-col col-tipe fw-bold text-primary bg-light" style="font-size: 9px;">SUB JOB
+                            </td>
+                            @for ($d = 1; $d <= $daysInMonth; $d++)
+                                @php
+                                    $dateStr = sprintf('%s-%02d-%02d', $year, $month, $d);
+                                    $jobId = $existingBudgets[$emp->nik][$dateStr]['sub_job'] ?? '';
+                                    $color = $jobId && isset($subJobs[$jobId]) ? $subJobs[$jobId]->color : '#fff';
+                                @endphp
+                                <td style="background-color: {{ $color }}; transition: background 0.2s;">
+                                    <input type="number" class="id-input" value="{{ $jobId }}"
+                                        data-nik="{{ $emp->nik }}" data-date="{{ $dateStr }}"
+                                        data-status="Contract BSKP" data-field="sub_job" placeholder="-">
+                                </td>
+                            @endfor
+                        </tr>
+                        <tr>
+                            <td class="sticky-col col-tipe fw-bold text-danger bg-light" style="font-size: 9px;">OT (Jam)
+                            </td>
+                            @for ($d = 1; $d <= $daysInMonth; $d++)
+                                @php
+                                    $dateStr = sprintf('%s-%02d-%02d', $year, $month, $d);
+                                    $otVal = $existingBudgets[$emp->nik][$dateStr]['ot'] ?? '';
+                                @endphp
+                                <td class="{{ $otVal > 0 ? 'bg-danger bg-opacity-10' : '' }}"
+                                    style="transition: background 0.2s;">
+                                    <input type="number" class="id-input text-danger" value="{{ $otVal }}"
+                                        data-nik="{{ $emp->nik }}" data-date="{{ $dateStr }}" step="0.5"
+                                        data-status="Contract BSKP" data-field="ot" placeholder="-">
+                                </td>
+                            @endfor
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+
         <div class="modal fade" id="modalCopy" tabindex="-1">
             <div class="modal-dialog modal-sm modal-dialog-centered">
                 <div class="modal-content">
@@ -386,6 +454,7 @@
                                 <select name="status" class="form-select form-select-sm" required>
                                     <option value="Regular">Regular</option>
                                     <option value="Contract FL">Contract FL</option>
+                                    <option value="Contract BSKP">Contract BSKP</option>
                                 </select>
                             </div>
                             <hr class="my-2">

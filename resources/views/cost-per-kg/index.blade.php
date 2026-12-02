@@ -339,10 +339,14 @@
                 <div class="vr mx-1"></div>
 
                 <select name="type" class="form-select form-select-sm fw-bold border-0 bg-light text-primary">
-                    <option value="gabungan" {{ request('type') == 'gabungan' ? 'selected' : '' }}>Regular + Contract FL
+                    <option value="gabungan" {{ request('type', 'gabungan') == 'gabungan' ? 'selected' : '' }}>Semua Status
+                        (Gabungan)
                     </option>
                     <option value="regular" {{ request('type') == 'regular' ? 'selected' : '' }}>Hanya Regular</option>
                     <option value="contract_fl" {{ request('type') == 'contract_fl' ? 'selected' : '' }}>Hanya Contract FL
+                    </option>
+                    <option value="contract_bskp" {{ request('type') == 'contract_bskp' ? 'selected' : '' }}>Hanya Contract
+                        BSKP
                     </option>
                 </select>
                 <select name="month" class="form-select form-select-sm fw-medium border-0 bg-light">

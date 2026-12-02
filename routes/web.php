@@ -13,8 +13,8 @@ use App\Http\Controllers\SubJobController;
 use App\Http\Controllers\SubJobPlanActualSummaryController;
 use App\Http\Controllers\SubJobPlanController;
 use App\Http\Controllers\SubJobSummaryController;
+use App\Http\Controllers\TunjanganMasaKerjaController;
 use Illuminate\Support\Facades\Route;
-
 
 Route::middleware(['web'])->get('/bskp-gate-factory-cost/public', function (Request $request) {
     $token = $request->query('token');
@@ -54,6 +54,7 @@ Route::post('/subjob/save', [SubJobController::class, 'save'])->name('subjob.sav
 Route::post('/subjob/revise', [SubJobController::class, 'revise'])->name('subjob.revise');
 Route::get('/wages-summary', [SubJobController::class, 'wagesSummary'])->name('subjob.summary');
 Route::get('/sub-job/wages-export', [SubJobController::class, 'exportSummary'])->name('subjob.wages.export');
+Route::post('/subjob/premi', [SubJobController::class, 'updatePremi'])->name('subjob.premi');
 
 Route::get('/subjob/plan', [SubJobPlanController::class, 'index'])->name('subjob.plan.index');
 Route::post('/subjob/plan/save', [SubJobPlanController::class, 'store'])->name('subjob.plan.store');
@@ -95,6 +96,13 @@ Route::get('/deduction-wages', [App\Http\Controllers\DeductionWageController::cl
 Route::post('/deduction-wages/update', [App\Http\Controllers\DeductionWageController::class, 'update'])->name('deduction.update');
 
 Route::get('/cost-per-kg/export', [App\Http\Controllers\CostPerKgController::class, 'export'])->name('cost-per-kg.export');
+
+Route::get('/tunjangan-masa-kerja', [TunjanganMasaKerjaController::class, 'index'])
+    ->name('tunjangan-masa-kerja.index');
+Route::post('/tunjangan-masa-kerja/save-inline', [TunjanganMasaKerjaController::class, 'saveInline'])
+    ->name('tunjangan-masa-kerja.save-inline');
+Route::post('/tunjangan-masa-kerja/save-all', [TunjanganMasaKerjaController::class, 'saveAll'])
+    ->name('tunjangan-masa-kerja.save-all');
 
 // });
 

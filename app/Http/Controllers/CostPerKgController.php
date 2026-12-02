@@ -71,139 +71,318 @@ class CostPerKgController extends Controller
 
         // 2. AMBIL MASTER DATA KARYAWAN & RATE COST
         $statuses = [];
-        if ($type == 'regular') {$statuses = ['Regular'];} elseif ($type == 'contract_fl') {$statuses = ['Contract FL'];} else { $statuses = ['Regular', 'Contract FL'];}
+        if ($type == 'regular') {
+            $statuses = ['Regular'];
+        } elseif ($type == 'contract_fl') {
+            $statuses = ['Contract FL'];
+        } elseif ($type == 'contract_bskp') {
+            $statuses = ['Contract BSKP'];
+        } else {
+            $statuses = ['Regular', 'Contract FL', 'Contract BSKP'];
+        }
 
         $employeesQuery = DB::table('users')
             ->where('active', 'yes')
             ->where('dept', 'Factory')
-            ->whereNotIn('jabatan', ['Adm A', 'Adm B', 'Asst Mng', 'HM', 'Mdr']);
+            ->whereNotIn('jabatan', ['Adm A', 'Adm B', 'Asst Mng', 'HM']);
 
         if (! empty($statuses)) {
             $employeesQuery->whereIn('status', $statuses);
         }
-        $employeesMap = $employeesQuery->pluck('status', 'nik')->toArray();
+
+        $employeesData = $employeesQuery->get(['nik', 'status', 'jabatan']);
+        $employeesMap  = [];
+        foreach ($employeesData as $emp) {
+            $employeesMap[$emp->nik] = [
+                'status'  => $emp->status,
+                'jabatan' => $emp->jabatan,
+            ];
+        }
 
         $costs  = DB::table('master_costs')->where('year', $year)->pluck('cost_per_day', 'status')->toArray();
         $dwRate = $costs['DW'] ?? 0;
 
-        $umrTotal      = DB::table('master_umr')->where('year', $year)->value('total') ?? 0;
-        $otRatePerHour = $umrTotal > 0 ? ($umrTotal / 173) : 0;
+        $umrByKind      = DB::table('master_umr')->where('year', $year)->pluck('total', 'kind')->toArray();
+        $umrFl          = (float) ($umrByKind['FL'] ?? 0);
+        $umrPermanen    = (float) ($umrByKind['Permanen'] ?? 0);
+        $otRateFl       = $umrFl > 0 ? ($umrFl / 173) : 0;
+        $otRatePermanen = $umrPermanen > 0 ? ($umrPermanen / 173) : 0;
 
-        // Ambil Data Hari Libur
+        $tmkMap = DB::table('tunjangan_masa_kerjas')->pluck('nominal', 'nik')->toArray();
+
+        $budgetAreaMap = DB::table('user_sub_job_budgets')
+            ->join('sub_jobs', 'user_sub_job_budgets.sub_job', '=', 'sub_jobs.id')
+            ->whereMonth('user_sub_job_budgets.work_date', $month)
+            ->whereYear('user_sub_job_budgets.work_date', $year)
+            ->whereNotNull('sub_jobs.area')
+            ->where('sub_jobs.area', '!=', '')
+            ->pluck('sub_jobs.area', 'user_sub_job_budgets.nik')
+            ->toArray();
+
         $holidaysRaw = DB::table('holidays')->whereMonth('date', $month)->whereYear('date', $year)->pluck('date')->toArray();
 
-        // 3. HITUNG ACTUAL COST
-        $rawActuals = DB::table('user_sub_jobs')
+        // Hitung total hari kerja normal (Tanpa Minggu & Libur) untuk validasi > 80% HK
+        $totalWorkDays = 0;
+        for ($d = 1; $d <= $daysInMonth; $d++) {
+            $dateObj   = Carbon::createFromDate($year, $month, $d);
+            $dateStr   = $dateObj->format('Y-m-d');
+            $isHoliday = $dateObj->isSunday() || in_array($dateStr, $holidaysRaw);
+            if (! $isHoliday) {
+                $totalWorkDays++;
+            }
+        }
+
+        // 3. MAPPING DATA ABSENSI (SINKRON 100% DENGAN SUBJOBCONTROLLER)
+        $subJobsRaw = DB::table('user_sub_jobs')
             ->join('sub_jobs', 'user_sub_jobs.sub_job', '=', 'sub_jobs.id')
             ->whereMonth('user_sub_jobs.work_date', $month)
             ->whereYear('user_sub_jobs.work_date', $year)
             ->get(['nik', 'work_date', 'hk', 'ot', 'ot_rev', 'qty', 'user_sub_jobs.desc', 'sub_jobs.area', 'sub_jobs.payment_system']);
 
-        $dayMap            = [];
+        $dataMap           = [];
         $activeAreasActual = [];
 
-        foreach ($rawActuals as $r) {
-            $nik = $r->nik;
-            if (! isset($employeesMap[$nik])) {continue;}
+        foreach ($subJobsRaw as $row) {
+            if (! isset($employeesMap[$row->nik])) {continue;}
 
-            $date = date('Y-m-d', strtotime($r->work_date));
-            if (! isset($dayMap[$nik][$date])) {
-                $dayMap[$nik][$date] = ['has_borongan' => false, 'borongan_qty' => 0, 'borongan_area' => '', 'hk' => 0, 'ot' => 0, 'ot_rev' => null, 'reg_area' => ''];
+            $dateOnly = date('Y-m-d', strtotime($row->work_date));
+
+            if (! isset($dataMap[$row->nik][$dateOnly])) {
+                $dataMap[$row->nik][$dateOnly] = [
+                    'has_borongan' => false, 'hk' => 0, 'ot' => 0, 'ot_rev' => null, 'desc' => '', 'area' => '',
+                ];
             }
 
-            if ($r->payment_system == 'borongan' && (float) $r->qty > 0) {
-                $dayMap[$nik][$date]['has_borongan']   = true;
-                $dayMap[$nik][$date]['borongan_qty']  += (float) $r->qty;
-                $dayMap[$nik][$date]['borongan_area']  = $r->area;
-                $activeAreasActual[$r->area]           = true;
+            if ($row->payment_system == 'borongan' && (float) $row->qty > 0) {
+                $dataMap[$row->nik][$dateOnly]['has_borongan'] = true;
+                $dataMap[$row->nik][$dateOnly]['area']         = $row->area;
+                if (! empty($row->area)) {
+                    $activeAreasActual[$row->area] = true;
+                }
             } else {
-                // SINKRONISASI 1: KODE KHUSUS JADI HK 1
                 $specialCodes = ['CT', 'CB', 'CH', 'CLL', 'CL', 'S'];
-                $cleanDesc    = strtoupper(trim($r->desc));
+                $cleanDesc    = strtoupper(trim((string) $row->desc));
 
                 if (in_array($cleanDesc, $specialCodes)) {
                     $hkVal = 1;
                 } else {
-                    $hkVal = is_numeric($r->hk) ? (float) $r->hk : 0;
+                    $hkVal = is_numeric($row->hk) ? (float) $row->hk : 0;
                 }
 
-                $dayMap[$nik][$date]['hk'] = max($dayMap[$nik][$date]['hk'], $hkVal);
-                $dayMap[$nik][$date]['ot'] = max($dayMap[$nik][$date]['ot'], (float) $r->ot);
-                if (! is_null($r->ot_rev) && trim($r->ot_rev) !== '') {
-                    $dayMap[$nik][$date]['ot_rev'] = max((float) $dayMap[$nik][$date]['ot_rev'], (float) $r->ot_rev);
+                $dataMap[$row->nik][$dateOnly]['hk'] = max($dataMap[$row->nik][$dateOnly]['hk'], $hkVal);
+                $dataMap[$row->nik][$dateOnly]['ot'] = max($dataMap[$row->nik][$dateOnly]['ot'], (float) $row->ot);
+
+                if (! is_null($row->ot_rev) && trim((string) $row->ot_rev) !== '') {
+                    $dataMap[$row->nik][$dateOnly]['ot_rev'] = max((float) $dataMap[$row->nik][$dateOnly]['ot_rev'], (float) $row->ot_rev);
                 }
-                $dayMap[$nik][$date]['reg_area'] = $r->area;
-                $activeAreasActual[$r->area]     = true;
+
+                if ($row->desc && $dataMap[$row->nik][$dateOnly]['desc'] === '') {
+                    $dataMap[$row->nik][$dateOnly]['desc'] = $row->desc;
+                }
+
+                $dataMap[$row->nik][$dateOnly]['area'] = $row->area;
+                if (! empty($row->area)) {
+                    $activeAreasActual[$row->area] = true;
+                }
             }
         }
 
+        // 4. KALKULASI COST PER AREA (SINKRON DENGAN PAYROLL)
         $costsPerAreaDay = [];
-        foreach ($dayMap as $nik => $dates) {
-            $status  = $employeesMap[$nik];
-            $empRate = $costs[$status] ?? 0;
 
-            foreach ($dates as $date => $data) {
-                $day = (int) date('j', strtotime($date));
+        foreach ($employeesData as $emp) {
+            $status        = $emp->status;
+            $jabatan       = $emp->jabatan;
+            $empRate       = $costs[$status] ?? 0;
+            $empUmr        = strtolower(trim($status)) === 'contract fl' ? $umrFl : $umrPermanen;
+            $otRatePerHour = $empUmr > 0 ? ($empUmr / 173) : 0;
 
-                if ($data['has_borongan']) {
-                    $cost = $data['borongan_qty'] * $dwRate;
-                    $area = $data['borongan_area'];
-                } else {
-                    $finalOt = ($data['ot_rev'] !== '' && $data['ot_rev'] !== null) ? (float) $data['ot_rev'] : (float) $data['ot'];
+            $empTotalHk     = 0;
+            $weekBlocks     = [];
+            $currentBlock   = [];
+            $activeCostDays = [];
+            $activeRecDays  = [];
 
-                    // SINKRONISASI 2: LOGIKA MULTIPLIER OT (HARI KERJA NORMAL, LIBUR & MINGGU)
-                    $dateObj   = Carbon::parse($date);
-                    $isSunday  = $dateObj->isSunday();
-                    $isFriday  = $dateObj->isFriday();
-                    $isHoliday = $isSunday || in_array($date, $holidaysRaw);
+            // Loop statis 1 hingga tanggal terakhir (Tidak bolong-bolong)
+            for ($d = 1; $d <= $daysInMonth; $d++) {
+                $dateObj = Carbon::createFromDate($year, $month, $d);
+                $dateStr = $dateObj->format('Y-m-d');
 
-                    $payableOt = 0;
+                $isSunday  = $dateObj->isSunday();
+                $isFriday  = $dateObj->isFriday();
+                $isHoliday = $isSunday || in_array($dateStr, $holidaysRaw);
 
-                    if ($finalOt > 0) {
+                $dayRecord = $dataMap[$emp->nik][$dateStr] ?? null;
+
+                $hkVal = 0;
+                $otVal = 0;
+                $otRev = '';
+                $desc  = '';
+                $area  = '';
+
+                if ($dayRecord) {
+                    if ($dayRecord['has_borongan'] === true) {
+                        // Di Payroll, pekerja Regular yg memegang Borongan tidak mendapat Rupiah harian
+                        $hkVal = 0;
+                        $otVal = 0;
+                        $otRev = '';
+                        $desc  = 'BORONGAN';
+                        $area  = $dayRecord['area'];
+                    } else {
+                        $hkVal = $dayRecord['hk'];
+                        $otVal = $dayRecord['ot'];
+                        $otRev = $dayRecord['ot_rev'];
+                        $desc  = $dayRecord['desc'];
+                        $area  = $dayRecord['area'];
+                    }
+                }
+
+                $finalOt   = ($otRev !== '' && ! is_null($otRev)) ? (float) $otRev : $otVal;
+                $payableOt = 0;
+
+                if ($finalOt > 0) {
+                    if (strtolower(trim($status)) === 'contract fl') {
+                        $payableOt = $finalOt;
+                    } else {
                         if ($isHoliday) {
-                            // --- JIKA HARI LIBUR / MINGGU ---
                             if ($isFriday) {
-                                // Libur Nasional di Hari Jumat (Jam Normal 5 Jam)
-                                if ($finalOt <= 5) {
-                                    $payableOt = $finalOt * 2;
-                                } elseif ($finalOt <= 6) {
-                                    $payableOt = (5 * 2) + (($finalOt - 5) * 3);
-                                } else {
-                                    $payableOt = (5 * 2) + (1 * 3) + (($finalOt - 6) * 4);
-                                }
+                                if ($finalOt <= 5) {$payableOt = $finalOt * 2;} elseif ($finalOt <= 6) {$payableOt = (5 * 2) + (($finalOt - 5) * 3);} else { $payableOt = (5 * 2) + (1 * 3) + (($finalOt - 6) * 4);}
                             } else {
-                                // Hari Minggu atau Libur Nasional Selain Jumat (Jam Normal 7 Jam)
-                                if ($finalOt <= 7) {
-                                    $payableOt = $finalOt * 2;
-                                } elseif ($finalOt <= 8) {
-                                    $payableOt = (7 * 2) + (($finalOt - 7) * 3);
-                                } else {
-                                    $payableOt = (7 * 2) + (1 * 3) + (($finalOt - 8) * 4);
-                                }
+                                if ($finalOt <= 7) {$payableOt = $finalOt * 2;} elseif ($finalOt <= 8) {$payableOt = (7 * 2) + (($finalOt - 7) * 3);} else { $payableOt = (7 * 2) + (1 * 3) + (($finalOt - 8) * 4);}
                             }
                         } else {
-                            // --- JIKA HARI KERJA NORMAL (Senin - Jumat Non-Libur) ---
-                            if ($finalOt <= 1) {
-                                $payableOt = $finalOt * 1.5;
-                            } else {
-                                $payableOt = (1 * 1.5) + (($finalOt - 1) * 2);
-                            }
+                            // LOGIKA BARU UNTUK HARI KERJA NORMAL (REGULAR)
+                            $payableOt = ($finalOt * 2) - 0.5;
                         }
                     }
-
-                    // COST ACTUAL DENGAN JAM LEMBUR YANG SUDAH DIKALI (payableOt)
-                    $cost = ($data['hk'] * $empRate) + ($payableOt * $otRatePerHour);
-                    $area = $data['reg_area'];
                 }
 
-                if (! isset($costsPerAreaDay[$area][$day])) {
-                    $costsPerAreaDay[$area][$day] = 0;
+                $descUpper = strtoupper(trim((string) $desc));
+
+                // Bonus W SH (Sinkron dengan SubJobController)
+                if (stripos($jabatan, 'W SH') !== false) {
+                    if (
+                        in_array($descUpper, ['H', 'L', 'IP', 'TA', 'MX']) ||
+                        ($descUpper === '' && $hkVal > 0) ||
+                        $finalOt > 0
+                    ) {
+                        $payableOt += 1;
+                    }
                 }
-                $costsPerAreaDay[$area][$day] += $cost;
+
+                $empTotalHk += $hkVal;
+
+                // PREPARASI BLOK MINGGUAN PREMI
+                $isHadir        = ($descUpper === 'H' || ($descUpper === '' && $hkVal > 0));
+                $currentBlock[] = [
+                    'day'       => $d,
+                    'isHadir'   => $isHadir,
+                    'isSunday'  => $isSunday,
+                    'isHoliday' => $isHoliday,
+                    'ot'        => $finalOt,
+                    'area'      => $area,
+                ];
+
+                if ($isSunday || $d == $daysInMonth) {
+                    $weekBlocks[] = $currentBlock;
+                    $currentBlock = [];
+                }
+
+                $targetArea = ! empty($area) ? $area : (! empty($jabatan) ? $jabatan : 'Lainnya');
+
+                if ($dayRecord) {
+                    $activeRecDays[] = ['day' => $d, 'area' => $targetArea];
+                }
+
+                // Kalkulasi Rupiah (Jika ada HK / OT)
+                $dailyCost = ($hkVal * $empRate) + ($payableOt * $otRatePerHour);
+
+                if ($dailyCost > 0) {
+                    if (! isset($costsPerAreaDay[$targetArea][$d])) {
+                        $costsPerAreaDay[$targetArea][$d] = 0;
+                    }
+                    $costsPerAreaDay[$targetArea][$d] += $dailyCost;
+                    $activeAreasActual[$targetArea]    = true;
+                    $activeCostDays[]                  = ['day' => $d, 'area' => $targetArea];
+                }
+            }
+
+            // ====================================================================
+            // PREMI KEHADIRAN (DINONAKTIFKAN - SINKRON DENGAN SUBJOBCONTROLLER)
+            // ====================================================================
+            // $persentaseHk = $totalWorkDays > 0 ? ($empTotalHk / $totalWorkDays) : 0;
+            //
+            // if ($persentaseHk > 0.8) {
+            //     foreach ($weekBlocks as $block) {
+            //         $isPerfect     = true;
+            //         $daysInBlock   = count($block);
+            //         $lastValidArea = null;
+            //
+            //         foreach ($block as $b) {
+            //             if (! empty($b['area'])) {
+            //                 $lastValidArea = $b['area'];
+            //             }
+            //
+            //             if ($b['isSunday']) {
+            //                 if ($b['ot'] <= 0) {
+            //                     $isPerfect = false;
+            //                 }
+            //             } else {
+            //                 if (! $b['isHadir'] && ! $b['isHoliday']) {
+            //                     $isPerfect = false;
+            //                 }
+            //             }
+            //         }
+            //
+            //         if ($isPerfect) {
+            //             $amt = (50000 / 7) * $daysInBlock;
+            //             if ($amt > 0) {
+            //                 $lastDay    = end($block)['day'];
+            //                 $targetArea = ! empty($lastValidArea) ? $lastValidArea : $jabatan;
+            //
+            //                 if (! isset($costsPerAreaDay[$targetArea][$lastDay])) {
+            //                     $costsPerAreaDay[$targetArea][$lastDay] = 0;
+            //                 }
+            //                 $costsPerAreaDay[$targetArea][$lastDay] += $amt;
+            //                 $activeAreasActual[$targetArea]          = true;
+            //             }
+            //         }
+            //     }
+            // }
+
+            // ====================================================================
+            // DISTRIBUSIKAN TUNJANGAN MASA KERJA (TMK) RATA PER HARI AKTIF KARYAWAN
+            // ====================================================================
+            $tmkVal = (float) ($tmkMap[$emp->nik] ?? 0);
+            if ($tmkVal > 0) {
+                $tmkDays = ! empty($activeCostDays) ? $activeCostDays : $activeRecDays;
+
+                if (! empty($tmkDays)) {
+                    $tmkPerDay = $tmkVal / count($tmkDays);
+                    foreach ($tmkDays as $item) {
+                        $tArea = $item['area'];
+                        $tDay  = $item['day'];
+                        if (! isset($costsPerAreaDay[$tArea][$tDay])) {
+                            $costsPerAreaDay[$tArea][$tDay] = 0;
+                        }
+                        $costsPerAreaDay[$tArea][$tDay] += $tmkPerDay;
+                        $activeAreasActual[$tArea]       = true;
+                    }
+                } else {
+                    $fallbackArea = $budgetAreaMap[$emp->nik] ?? (! empty($jabatan) ? $jabatan : 'Lainnya');
+                    $tmkPerDay    = $daysInMonth > 0 ? ($tmkVal / $daysInMonth) : $tmkVal;
+                    for ($d = 1; $d <= $daysInMonth; $d++) {
+                        if (! isset($costsPerAreaDay[$fallbackArea][$d])) {
+                            $costsPerAreaDay[$fallbackArea][$d] = 0;
+                        }
+                        $costsPerAreaDay[$fallbackArea][$d] += $tmkPerDay;
+                    }
+                    $activeAreasActual[$fallbackArea] = true;
+                }
             }
         }
 
-        // 4. QUERY BUDGET COST (PLAN)
+        // 5. QUERY BUDGET COST (PLAN)
         $planQuery = DB::table('user_sub_job_budgets')
             ->join('sub_jobs', 'user_sub_job_budgets.sub_job', '=', 'sub_jobs.id')
             ->leftJoin('master_costs', function ($join) use ($year) {
@@ -211,14 +390,14 @@ class CostPerKgController extends Controller
             })
             ->select(
                 'sub_jobs.area', DB::raw('DAY(user_sub_job_budgets.work_date) as day'),
-                DB::raw('SUM(CASE WHEN sub_jobs.payment_system = "borongan" THEN (1394 * ' . $dwRate . ') ELSE (COALESCE(user_sub_job_budgets.qty, 0) * COALESCE(master_costs.cost_per_day, 0)) + (COALESCE(user_sub_job_budgets.ot, 0) * ' . $otRatePerHour . ') END) as plan_cost')
+                DB::raw('SUM(CASE WHEN sub_jobs.payment_system = \'borongan\' THEN (1394 * ' . $dwRate . ') ELSE (COALESCE(user_sub_job_budgets.qty, 0) * COALESCE(master_costs.cost_per_day, 0)) + (COALESCE(user_sub_job_budgets.ot, 0) * CASE WHEN LOWER(TRIM(user_sub_job_budgets.status)) = \'contract fl\' THEN ' . $otRateFl . ' ELSE ' . $otRatePermanen . ' END) END) as plan_cost')
             )->whereMonth('user_sub_job_budgets.work_date', $month)->whereYear('user_sub_job_budgets.work_date', $year);
 
         if (! empty($statuses)) {$planQuery->whereIn('user_sub_job_budgets.status', $statuses);}
         $rawPlans = $planQuery->groupBy('sub_jobs.area', DB::raw('DAY(user_sub_job_budgets.work_date)'))->get();
 
-        // 5. SUSUN STRUKTUR AREA
-        $activeAreas = collect(array_keys($activeAreasActual))->merge(collect($rawPlans)->pluck('area'))->unique()->toArray();
+        // 6. SUSUN STRUKTUR AREA
+        $activeAreas = collect(array_keys($activeAreasActual))->merge(collect($rawPlans)->pluck('area'))->filter()->unique()->toArray();
         usort($activeAreas, function ($a, $b) {
             $getWeight = function ($areaName) {
                 if (stripos($areaName, 'Process') !== false) {return 1;}
@@ -238,7 +417,7 @@ class CostPerKgController extends Controller
         }
         if (empty($areas)) {$areas = ['Process' => '(Latex + Lump)', 'Milling' => '(Latex)', 'SH + Unloading' => '(RSS)'];}
 
-        // 6. TARIK BUDGET PRODUKSI
+        // 7. TARIK BUDGET PRODUKSI
         $budgetMaster = DB::connection('mysql_factory')->table('budget_master')
             ->whereMonth('month_year', $month)->whereYear('month_year', $year)->get();
 
@@ -263,7 +442,7 @@ class CostPerKgController extends Controller
             }
         }
 
-        // 7. MAPPING DATA
+        // 8. MAPPING DATA
         $budgetCostsPerAreaDay = [];
         $actualProd            = [];
         $actualTotalRss        = [];
@@ -279,7 +458,7 @@ class CostPerKgController extends Controller
         }
         foreach ($rawPlans as $row) {$budgetCostsPerAreaDay[$row->area][(int) $row->day] = (float) $row->plan_cost;}
 
-        // 8. BUDGET CPK HARIAN
+        // 9. BUDGET CPK HARIAN
         $rawBudgets    = DB::table('budget_cost_per_kgs')->whereMonth('work_date', $month)->whereYear('work_date', $year)->get();
         $budgetCpkData = [];
         foreach ($rawBudgets as $b) {

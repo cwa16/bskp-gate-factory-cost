@@ -47,7 +47,32 @@
                 <h5 class="fw-bold text-dark m-0">Wages Summary - <?php echo e(\Carbon\Carbon::create(null, $month)->format('F Y')); ?>
 
                 </h5>
+
                 <form action="<?php echo e(route('subjob.summary')); ?>" method="GET" class="d-flex gap-2">
+
+                    <!-- TAMBAHAN: Filter Status -->
+                    <select name="status" class="form-select form-select-sm">
+                        <option value="">Semua Status</option>
+                        <option value="Regular" <?php echo e(request('status') == 'Regular' ? 'selected' : ''); ?>>Regular</option>
+                        <option value="Contract FL" <?php echo e(request('status') == 'Contract FL' ? 'selected' : ''); ?>>Contract FL
+                        </option>
+                        <option value="Contract BSKP" <?php echo e(request('status') == 'Contract BSKP' ? 'selected' : ''); ?>>Contract
+                            BSKP
+                        </option>
+                    </select>
+
+                    <select name="area" class="form-select form-select-sm">
+                        <option value="">Semua Area</option>
+                        <?php if(isset($listAreas)): ?>
+                            <?php $__currentLoopData = $listAreas; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $a): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                                <option value="<?php echo e($a); ?>" <?php echo e(request('area') == $a ? 'selected' : ''); ?>>
+                                    <?php echo e($a); ?>
+
+                                </option>
+                            <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
+                        <?php endif; ?>
+                    </select>
+
                     <select name="month" class="form-select form-select-sm">
                         <?php for($m = 1; $m <= 12; $m++): ?>
                             <option value="<?php echo e($m); ?>" <?php echo e($month == $m ? 'selected' : ''); ?>>
@@ -56,6 +81,7 @@
                             </option>
                         <?php endfor; ?>
                     </select>
+
                     <select name="year" class="form-select form-select-sm">
                         <?php for($y = date('Y') - 1; $y <= date('Y') + 1; $y++): ?>
                             <option value="<?php echo e($y); ?>" <?php echo e($year == $y ? 'selected' : ''); ?>><?php echo e($y); ?>
@@ -63,8 +89,11 @@
                             </option>
                         <?php endfor; ?>
                     </select>
+
                     <button type="submit" class="btn btn-sm btn-primary px-3">Tampilkan</button>
-                    <a href="<?php echo e(route('subjob.wages.export', ['month' => $month, 'year' => $year])); ?>"
+
+                    <!-- UPDATE: Bawa parameter status ke tombol export -->
+                    <a href="<?php echo e(route('subjob.wages.export', ['month' => $month, 'year' => $year, 'area' => request('area'), 'status' => request('status')])); ?>"
                         class="btn btn-sm btn-success px-3">Export</a>
                 </form>
             </div>
@@ -75,7 +104,13 @@
                         <th>No</th>
                         <th>NIK</th>
                         <th>Nama</th>
-                        <th>HK</th>
+                        <th>Status</th> <!-- Kolom Baru -->
+                        <th>Area</th>
+                        <th title="Hari Kerja Aktual">HK</th>
+                        <th title="Cuti Tahunan">CT</th>
+                        <th title="Cuti Besar">CB</th>
+                        <th title="Sakit">S</th>
+                        <th title="Total Keseluruhan Hari Dibayar">Total</th>
                         <th>Ori (jam)</th>
                         <th>Final (jam)</th>
                         <th>Rp (OT)</th>
@@ -90,7 +125,15 @@
                             <td><?php echo e($i + 1); ?></td>
                             <td><?php echo e($emp->nik); ?></td>
                             <td class="fw-medium"><?php echo e($emp->name); ?></td>
-                            <td class="text-center"><?php echo e($tot['total_hk']); ?></td>
+                            <td><?php echo e($emp->status); ?></td> <!-- Data Baru -->
+                            <td class="text-muted"><?php echo e($tot['area']); ?></td>
+
+                            <td class="text-center"><?php echo e($tot['hk_act']); ?></td>
+                            <td class="text-center"><?php echo e($tot['ct'] > 0 ? $tot['ct'] : '-'); ?></td>
+                            <td class="text-center"><?php echo e($tot['cb'] > 0 ? $tot['cb'] : '-'); ?></td>
+                            <td class="text-center"><?php echo e($tot['s'] > 0 ? $tot['s'] : '-'); ?></td>
+                            <td class="text-center fw-bold"><?php echo e($tot['total_hk']); ?></td>
+
                             <td class="text-center"><?php echo e($tot['total_ot']); ?></td>
                             <td class="text-center"><?php echo e($tot['total_ot_final']); ?></td>
                             <td class="text-end"><?php echo e(number_format($tot['total_ot_rp'], 0, ',', '.')); ?></td>
